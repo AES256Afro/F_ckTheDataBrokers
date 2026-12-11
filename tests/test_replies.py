@@ -186,6 +186,41 @@ class ReplyTests(FdbCase):
         }.items():
             self.assertEqual(replies.classify(text), kind, text)
 
+    def test_four_more_ways_of_saying_nothing_is_held(self):
+        # Brokers' own wording, trimmed, names taken out: each was read as "unclear" or "received".
+        for text in (
+            'Our DMP does not contain data attached to this personal identifier. To submit a verified request based on other identifiers please complete the flow at our opt-out page.',
+            "Hi We don't have any data about you",
+            'Hi, we did not identify any personal data connected to the information you provided, so there is nothing to erase and no processing to stop on our side. '
+            'If you have specific reasons to believe that we hold your data, please send us the details and we will check further.',
+            'We searched our records against the identifiers you provided. Based on the information provided, we do not have a record of the consumer identified in your request.',
+        ):
+            self.assertEqual(replies.classify(text), 'no_record', text)
+        # A record of your request, or a form without data fields, says nothing about what they hold on you.
+        for text in ('We do not have a record of your previous request. Please send it again.',
+                     'This form does not contain any data fields for your address.'):
+            self.assertNotEqual(replies.classify(text), 'no_record', text)
+
+    def test_a_demand_after_deleted_or_nothing_held_reopens_nothing(self):
+        # A broker confirmed the deletion, then its autoreply said "not sufficient information" again. Read as a fresh
+        # demand, that reopened the request: an answer, then a final notice, then "chase" listed it for a complaint.
+        demand = 'Thank you for the privacy request. We do not have sufficient information to complete your request.'
+        for closing, settled in (('This confirms that we have completed the privacy request. The personal information has been deleted from our systems.', 'done'),
+                                 ('We were unable to locate any records matching the information provided.', 'no_record')):
+            request = self.sent_request('california')
+            ref = request['ref']
+            self.assertEqual(replies.read_reply(self.state, ref, closing)['kind'], settled)
+            for again in (demand, demand, 'Please submit your request through our privacy portal.'):
+                result = replies.read_reply(self.state, ref, again)
+                self.assertIsNone(result['answer'], again)
+                self.assertEqual(request['state'], settled, again)
+            self.assertEqual(request['answers'], [])
+            self.assertNotIn(ref, [item['ref'] for item in self.state['mail']])
+            self.assertTrue(any('changes nothing' in line for line in request['log']))
+        # Before a request is closed, a demand is still answered.
+        request = self.sent_request('california')
+        self.assertIsNotNone(replies.read_reply(self.state, request['ref'], demand)['answer'])
+
     def test_saying_we_did_not_ask_is_not_asking(self):
         # Brokers' own wording, trimmed, names taken out. Each was read as the demand it denies, and got a letter about
         # an ID or details nobody had asked for, then a final notice.
