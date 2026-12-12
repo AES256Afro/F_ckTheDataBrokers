@@ -196,9 +196,16 @@ class ReplyTests(FdbCase):
             'We searched our records against the identifiers you provided. Based on the information provided, we do not have a record of the consumer identified in your request.',
         ):
             self.assertEqual(replies.classify(text), 'no_record', text)
-        # A record of your request, or a form without data fields, says nothing about what they hold on you.
+        # A record of your request, problems they did not find, or a message that held no data says nothing about what
+        # they hold on you. Read as nothing held, each would close a request that is still open.
         for text in ('We do not have a record of your previous request. Please send it again.',
-                     'This form does not contain any data fields for your address.'):
+                     'We do not have a record of you contacting us before.',
+                     'This form does not contain any data fields for your address.',
+                     'We did not identify any problems with your request, and we will now delete your data within 45 days.',
+                     'We did not identify any issues with the form you submitted; your data will be processed within 30 days.',
+                     'We could not identify you based on the information you provided.',
+                     'The attachment did not contain any personal data about the requester, so we cannot verify you.',
+                     'Our system does not contain any information about the request you mention.'):
             self.assertNotEqual(replies.classify(text), 'no_record', text)
 
     def test_a_demand_after_deleted_or_nothing_held_reopens_nothing(self):
