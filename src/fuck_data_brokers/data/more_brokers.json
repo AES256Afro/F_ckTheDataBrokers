@@ -147,13 +147,14 @@
   },
   {
    "name": "CACI Limited",
+   "email": "compliance@caci.co.uk",
    "website": "https://www.caci.co.uk",
    "rights_url": "https://www.caci.co.uk/data-privacy/privacy-policy/gdpr-suppression-form-address/",
    "evidence": "https://www.caci.co.uk/data-privacy/privacy-policy/",
    "only": [
     "uk"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-12"
   },
   {
    "name": "Canada Pages",
@@ -482,13 +483,14 @@
   },
   {
    "name": "Experian Limited (UK marketing services)",
+   "email": "uk.dpo@experian.com",
    "website": "https://www.experian.co.uk",
    "rights_url": "https://www.experian.co.uk/privacy/consumer-information-portal/opt-out-options/",
    "evidence": "https://www.experian.co.uk/privacy/consumer-information-portal/using-data/personal-data/",
    "only": [
     "uk"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-12"
   },
   {
    "name": "First Locate UK Limited (Tracegenie)",
@@ -778,13 +780,14 @@
   },
   {
    "name": "Sagacity Solutions Limited (My Data Choices)",
+   "email": "dpo@sagacitysolutions.co.uk",
    "website": "https://www.mydatachoices.co.uk",
    "rights_url": "https://www.mydatachoices.co.uk/Suppress",
    "evidence": "https://www.mydatachoices.co.uk/Privacy",
    "only": [
     "uk"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-12"
   },
   {
    "name": "Scott's Directories (MacRAE'S)",
@@ -810,23 +813,25 @@
   },
   {
    "name": "Selectabase Limited",
+   "email": "admin@selectabase.co.uk",
    "website": "https://www.selectabase.co.uk",
    "rights_url": "https://www.selectabase.co.uk/data-protection/data-optout/",
    "evidence": "https://www.selectabase.co.uk/privacy-policy/",
    "only": [
     "uk"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-12"
   },
   {
    "name": "Simunix Limited (ukphonebook.com)",
+   "email": "dpo@simunix.com",
    "website": "https://www.ukphonebook.com",
    "rights_url": "https://www.ukphonebook.com/remove-me",
    "evidence": "https://www.ukphonebook.com/help/our-data-sources",
    "only": [
     "uk"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-12"
   },
   {
    "name": "smrtr",
