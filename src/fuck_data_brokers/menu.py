@@ -11,7 +11,7 @@ BANNER = '''
 
 MENU = [('setup', 'Set up or edit my details', commands.do_setup), ('brokers', 'Browse brokers by region', commands.browse_brokers), ('letters', 'Prepare deletion letters for review', commands.do_letters),
         ('send', pages.MENU_SEND, commands.send_menu), ('forms', 'Brokers with only a web form', commands.do_forms), ('reply', 'A broker answered. What now?', commands.do_reply), ('chase', 'Chase the quiet ones, complain about the rest', commands.do_chase),
-        ('status', 'Where things stand', lambda state: prompts.show(tracker.status(state))), ('more', 'More you can do for free', commands.do_more), ('inbox', 'Read their replies from my mailbox', commands.do_inbox), ('apps', 'Social media, shops and big tech', lambda state: prompts.show(roster.apps(state))), ('persona', 'Be someone else for the trackers', commands.persona_menu), ('business', 'Sellers of work contacts: write to them too?', commands.do_business), ('update', 'Is there a newer version?', commands.do_update)]
+        ('status', 'Where things stand', lambda state: prompts.show(tracker.status(state))), ('more', 'More you can do for free', commands.do_more), ('inbox', 'Read their replies from my mailbox', commands.do_inbox), ('apps', 'Social media, shops and big tech', lambda state: prompts.show(roster.apps(state))), ('persona', 'Be someone else for the trackers', commands.persona_menu), ('business', 'Sellers of work contacts: write to them too?', commands.do_business), ('update', 'Is there a newer version?', commands.do_update), ('password', 'Is my password in a leak?', commands.do_password)]
 
 
 def menu():
@@ -50,7 +50,7 @@ def menu():
             print('Choose a listed number' + ''.join(', ' + key for key, shown in (('B', page > 0), ('F', page < len(pages) - 1)) if shown) + ' or 0.')
             continue
         def turn():
-            if MENU[number - 1][0] in ('persona', 'update'):  # minutes of browsing, or no state at all: neither holds the state
+            if MENU[number - 1][0] in ('persona', 'update', 'password'):  # minutes of browsing, or no state at all: none holds the state
                 return MENU[number - 1][2]()
             with storage.one_at_a_time():
                 state = roster.keep_current(storage.load())

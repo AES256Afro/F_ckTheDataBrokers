@@ -1,5 +1,6 @@
 """What each menu item and command does when a person runs it."""
 
+import hashlib
 import http.client
 import json
 import os
@@ -346,6 +347,44 @@ def do_update(state=None):
     print('This is version ' + VERSION + '. PyPI has a newer one, ' + latest + '. Get it with:\n    ' + line +
           ('\nHomebrew\'s copy follows PyPI once a day, so it can be up to a day behind.' if way == 'homebrew' else '') +
           '\nYour details, letters and replies stay where they are, in ' + data + '.')
+
+
+PWNED_RANGE = 'https://api.pwnedpasswords.com/range/'
+
+
+def times_leaked(password):
+    """How many times Have I Been Pwned has seen this exact password in leaks. Only the first five characters of its
+    SHA-1 fingerprint leave this computer. The service answers with every fingerprint that starts with them, padded
+    with dummies so even the answer's size says nothing, and the match is made here."""
+    fingerprint = hashlib.sha1(password.encode('utf-8')).hexdigest().upper()  # nosec B324: the service's lookup format, not a password store
+    asked = urllib.request.Request(PWNED_RANGE + fingerprint[:5], headers={'User-Agent': 'fuck_data_brokers/' + VERSION + ' (password leak check)', 'Add-Padding': 'true'})
+    try:
+        with urllib.request.urlopen(asked, timeout=15) as answer:  # nosec B310
+            lines = [line.strip() for line in answer.read(4 * 1024 * 1024).decode('ascii').splitlines() if line.strip()]
+    except (OSError, ValueError, http.client.HTTPException) as problem:
+        raise errors.Oops('Could not ask Have I Been Pwned (' + str(problem) + '). At most the first five characters of the fingerprint went out.')
+    if not lines or not all(re.fullmatch(r'[0-9A-F]{35}:[0-9]+', line) for line in lines):  # a captive portal's page is not "never leaked"
+        raise errors.Oops('Have I Been Pwned answered with something that is not its list of fingerprints. Nothing was decided; try again later.')
+    return next((int(line[36:]) for line in lines if line[:35] == fingerprint[5:]), 0)  # padding lines count 0
+
+
+def verdict(count):
+    """What to tell the person once the count is in."""
+    if count:
+        return 'Leaked. This exact password shows up ' + format(count, ',') + ' times in known breaches. Change it everywhere you use it.'
+    return 'Not in any known leak. That means nobody has leaked it yet, not that it is a good password.'
+
+
+def do_password(state=None):
+    """Asks for a password without showing it, checks it, and forgets it. It is never kept or written anywhere, and
+    MCP has no tool for it: an AI that drives this tool would read the password."""
+    print('Check whether a password of yours is in a known leak. It is not shown, not kept, and never leaves this computer:\n'
+          'only the first five characters of its SHA-1 fingerprint go to Have I Been Pwned.')
+    password = prompts.read_prompt('Password (Enter to skip): ', secret=True)
+    if not password:
+        print('Nothing checked.')
+        return
+    print(verdict(times_leaked(password)))
 
 
 def attempt(action, gap=''):
