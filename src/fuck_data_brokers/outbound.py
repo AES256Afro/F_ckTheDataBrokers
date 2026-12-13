@@ -3,6 +3,7 @@
 import email
 import email.utils
 import os
+import re
 import smtplib
 import ssl
 import time
@@ -22,6 +23,30 @@ SMTP_HELP = ('Sending from here uses your own free mailbox. Create an "app passw
 
 def smtp_host(profile):
     return os.environ.get('FDB_SMTP_HOST') or FREE_MAIL.get(addresses.email_domain(profile['email']), '')
+
+
+# Your own provider refusing to send more is not a dead broker address (issue 139). Posteo answers a new account's 51st
+# email in an hour with "521 Spamschutz: Der Versand ist auf 50 E-Mails pro Stunde begrenzt" at the recipient, the same
+# step at which a server says an address does not exist. A temporary refusal (4xx) or one that speaks of a limit stops the
+# run with nothing marked; what went out before it is recorded, and the rest go on the next run.
+LIMIT_WORDS = r'limit|begrenzt|quota|\brate\b|too many|exceed|try again later|temporar|throttl'
+
+
+class SendingLimit(smtplib.SMTPResponseException):
+    """The provider refused to send this email now; it says nothing about the broker's address."""
+
+
+def sending_limit(answer):
+    code, text = answer if isinstance(answer, tuple) and len(answer) == 2 else (0, b'')
+    text = text.decode('utf-8', 'replace') if isinstance(text, bytes) else str(text)
+    return 400 <= (code or 0) < 500 or bool(re.search(LIMIT_WORDS, text, re.I))
+
+
+def limited(problem):
+    """Whether an error from the mail server is the provider's sending limit."""
+    if isinstance(problem, smtplib.SMTPRecipientsRefused):
+        return bool(problem.recipients) and all(sending_limit(answer) for answer in problem.recipients.values())
+    return isinstance(problem, smtplib.SMTPResponseException) and sending_limit((problem.smtp_code, problem.smtp_error))
 
 
 def check_sign_in(profile):
@@ -81,13 +106,24 @@ def smtp_send(profile, items, password=None, sent=lambda item, bounced=False: No
             message['Date'], message['Message-ID'] = email.utils.formatdate(), email.utils.make_msgid(domain=message['From'].rsplit('@', 1)[-1])
             try:
                 refused = server.send_message(message) or {}  # with a Bcc, a dead broker address no longer refuses the whole message
-            except smtplib.SMTPRecipientsRefused:
-                refused = {item['to']: None}
+            except smtplib.SMTPRecipientsRefused as problem:
+                refused = problem.recipients or {item['to']: None}
             if item['to'] in refused:
+                if sending_limit(refused[item['to']]):
+                    code, text = refused[item['to']]
+                    raise SendingLimit(code, text)
                 sent(item, bounced=True)
             else:
                 sent(dict(item, message_id=message['Message-ID']))  # a true bounce carries this ID back; see inbound.believed_bounce
 
 
 def explain(problem):
-    return 'Your email provider refused that password. It wants an app password, not your normal one. ' + SMTP_HELP if isinstance(problem, smtplib.SMTPAuthenticationError) else 'That did not work: ' + str(problem)
+    if isinstance(problem, smtplib.SMTPAuthenticationError):
+        return 'Your email provider refused that password. It wants an app password, not your normal one. ' + SMTP_HELP
+    if limited(problem):
+        said = problem.smtp_error if isinstance(problem, smtplib.SMTPResponseException) else next(iter(problem.recipients.values()))[1]
+        said = ' '.join((said.decode('utf-8', 'replace') if isinstance(said, bytes) else str(said)).split())[:300]
+        return ('Your email provider stopped sending: it limits how many emails you may send, and said "' + said + '". That email did not go out, '
+                'and nothing after it was tried. A new account is often held to a few dozen an hour and a few hundred a day for its first week. '
+                'Wait an hour, or until tomorrow if it speaks of a day, before sending more.')
+    return 'That did not work: ' + str(problem)

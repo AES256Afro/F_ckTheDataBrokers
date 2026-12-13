@@ -143,6 +143,8 @@ def send_all(state, limit=20, password=None):
     except (OSError, smtplib.SMTPException) as problem:
         if done:
             raise errors.Oops(str(len(done)) + ' sent and recorded, then it stopped: ' + outbound.explain(problem) + ' Run "send" again for the rest; nothing will be sent twice.')
+        if outbound.limited(problem):  # said plainly to the person and to an AI over MCP, not as a raw server code
+            raise errors.Oops(outbound.explain(problem)) from None
         raise
     return done
 

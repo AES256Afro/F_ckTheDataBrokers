@@ -279,3 +279,54 @@ class BrokerAddressTests(FdbCase):
             done = tracker.send_all(self.state, 1, 'pw')
         self.assertIn('bounced', done[0])
         self.assertNotEqual(self.state['requests'][request['ref']]['state'], 'sent')
+
+    def test_your_providers_sending_limit_stops_the_run_and_marks_no_address_dead(self):
+        """Issue 139: Posteo refuses a new account's 51st email in an hour at the recipient, the step at which a server
+        says an address does not exist. That is your limit, not a dead broker: the run stops, what went out is recorded,
+        no request is marked bounced, and the next run sends the rest."""
+        import smtplib, time
+        person.set_profile(self.state, 'Avery Exampleton', 'avery@example.com', '', '', '', 'other')
+        roster.import_registry(self.state, REGISTRY)
+        made = tracker.prepare(self.state, 4)
+        seen = {'messages': [], 'allowed': 2}
+
+        class Server(smtplib.SMTP):
+            def __init__(self, *a, **k): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def starttls(self, context=None): pass
+            def login(self, user, password): pass
+            def send_message(self, message):
+                if len(seen['messages']) >= seen['allowed']:
+                    raise smtplib.SMTPRecipientsRefused({message['To']: (521, 'Spamschutz: Der Versand ist auf 50 E-Mails pro Stunde begrenzt.'.encode())})
+                seen['messages'].append(message)
+
+        patched = (mock.patch.object(smtplib, 'SMTP', Server), mock.patch.object(time, 'sleep', lambda s: None), mock.patch.dict(os.environ, {'FDB_SMTP_HOST': 'smtp.example.net'}))
+        with patched[0], patched[1], patched[2]:
+            with self.assertRaises(errors.Oops) as stopped:
+                tracker.send_all(self.state, 20, 'pw')
+        said = str(stopped.exception)
+        self.assertIn('2 sent and recorded', said)
+        self.assertIn('limits how many emails', said)
+        self.assertIn('begrenzt', said)
+        states = [self.state['requests'][r['ref']]['state'] for r in made]
+        self.assertEqual(states.count('sent'), 2)
+        self.assertNotIn('bounced', states)
+        self.assertNotIn('form', states, 'a limit is not a dead address, so nothing moves to the form')
+        seen['allowed'] = 99  # an hour later
+        with patched[0], patched[1], patched[2]:
+            done = tracker.send_all(self.state, 20, 'pw')
+        self.assertEqual(len(done), 2)
+        self.assertEqual(len(seen['messages']), 4, 'each letter went out once')
+        # Refused before anything went out, it is still said plainly (the person, or an AI over MCP, reads it).
+        seen['allowed'], seen['messages'] = 0, []
+        self.assertTrue(tracker.prepare(self.state, 1))
+        with patched[0], patched[1], patched[2]:
+            with self.assertRaises(errors.Oops) as stopped:
+                tracker.send_all(self.state, 20, 'pw')
+        self.assertIn('limits how many emails', str(stopped.exception))
+        # A dead address said in other words is still a bounce, and a 4xx is always a wait.
+        self.assertFalse(outbound.sending_limit((550, b'5.1.1 The email account that you tried to reach does not exist')))
+        self.assertTrue(outbound.sending_limit((550, b'5.4.5 Daily user sending limit exceeded.')))
+        self.assertTrue(outbound.sending_limit((421, b'4.7.0 Try again later')))
+        self.assertFalse(outbound.sending_limit(None))
