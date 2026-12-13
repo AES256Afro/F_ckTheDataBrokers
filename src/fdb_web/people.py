@@ -65,7 +65,19 @@ def save_meta(pid, data):
     temp.touch(mode=0o600)
     closed(temp, 0o600)
     temp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding='utf-8')
-    os.replace(temp, path)
+    replace(temp, path)
+
+
+def replace(source, target):
+    # Windows refuses to replace a file while anything has it open, a virus scanner included, for a moment.
+    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, None):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def update_meta(pid, **changes):

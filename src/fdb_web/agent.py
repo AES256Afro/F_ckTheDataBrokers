@@ -28,18 +28,21 @@ def file_of(pid, name):
 
 
 def read_json(pid, name, empty):
-    try:
-        data = json.loads(file_of(pid, name).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return empty
+    # Held while reading too: on Windows a file another thread has open cannot be replaced.
+    with FILE_LOCK:
+        try:
+            data = json.loads(file_of(pid, name).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return empty
     return data if isinstance(data, type(empty)) else empty
 
 
 def write_json(pid, name, data):
     file = file_of(pid, name)
     part = file.with_suffix('.part')
-    part.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
-    part.replace(file)
+    with FILE_LOCK:
+        part.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+        people.replace(part, file)
 
 
 def chat_data(pid):

@@ -169,7 +169,8 @@ class PagesAndSignIn(WebCase):
         pid = self.new_person()
         self.assertEqual(self.request('POST', '/api/people', raw=b'not json')[0], 400)
         self.assertEqual(self.request('POST', '/api/people', raw=b'[1, 2]')[0], 400)
-        self.assertEqual(self.request('POST', '/api/people', raw=b'{"label": "' + b'x' * (server.MAX_BODY + 10) + b'"}')[0], 400)
+        # Only declared: the server answers from the header without reading, and a body that big could meet a closed socket.
+        self.assertEqual(self.request('POST', '/api/people', raw=b'{}', headers={'Content-Length': str(server.MAX_BODY + 10)})[0], 400)
         self.assertEqual(self.request('POST', '/api/p/' + pid + '/nothing')[0], 404)
         self.assertEqual(self.request('POST', '/api/p/p-00000000/overview')[0], 400)
         self.assertEqual(self.request('POST', '/api/p/../../etc/overview')[0], 404)
