@@ -209,10 +209,11 @@ def site_password(root):
     return file.read_text(encoding='utf-8').strip()
 
 
-def scheduler(days, stop, watch_hours=6):
+def scheduler(days, stop, watch_hours=6, mail_hours=24):
     """Every half hour: for each person who turned the routine on and is due, refresh the list, write letters and
     reminders, then a notification with counts. It reads the mailbox and sends only with an app password the person
-    chose to keep in memory, and only if they allowed each. Watched websites are checked every `watch_hours`, and a
+    chose to keep in memory, and only if they allowed each. Between weekly runs, mailboxes with a kept password are
+    read every `mail_hours` for whoever allowed reading. Watched websites are checked every `watch_hours`, and a
     listing scan runs weekly for whoever turned it on."""
     wait = 60
     while not stop.wait(wait):
@@ -235,7 +236,19 @@ def scheduler(days, stop, watch_hours=6):
                     print('website check failed: ' + (str(problem) or type(problem).__name__)[:200], file=sys.stderr, flush=True)
                 if changed:
                     notify.send('Website watch for ' + label, '\n'.join(changed))
-            if not data.get('auto') or time.time() - data.get('last_auto', 0) < days * 86400:
+            weekly = data.get('auto') and time.time() - data.get('last_auto', 0) >= days * 86400
+            # The weekly run reads the mailboxes itself, first, so a separate read is only for the days between.
+            if (not weekly and mail_hours > 0 and data.get('auto_read') and actions.kept_any(pid)
+                    and time.time() - data.get('last_mail_sync', 0) >= mail_hours * 3600):
+                try:
+                    synced = actions.run(pid, 'mail_sync', {}, internal=True)
+                except Exception as problem:
+                    people.update_meta(pid, last_mail_sync=int(time.time()), last_mail_result='Not read: ' + (str(problem) or type(problem).__name__)[:200])
+                else:
+                    if synced['replies']:
+                        notify.send('Replies for ' + label, str(synced['replies']) + ' new ' + ('reply' if synced['replies'] == 1 else 'replies')
+                                    + ' read from the mailbox. Open the site to see them.')
+            if not weekly:
                 if new_listings:
                     notify.send('Exposure for ' + label, str(new_listings) + ' new listings on people-search sites. Open the Exposure page.')
                 continue
@@ -270,12 +283,13 @@ def main():
         port = int(os.environ.get('FDB_WEB_PORT') or 8080)
         days = int(os.environ.get('FDB_AUTO_DAYS') or 7)
         watch_hours = int(os.environ.get('FDB_WATCH_HOURS') or 6)
+        mail_hours = int(os.environ.get('FDB_MAIL_HOURS') or 24)
     except ValueError:
-        sys.exit('FDB_WEB_PORT, FDB_AUTO_DAYS and FDB_WATCH_HOURS must be whole numbers.')
+        sys.exit('FDB_WEB_PORT, FDB_AUTO_DAYS, FDB_WATCH_HOURS and FDB_MAIL_HOURS must be whole numbers.')
     server = make_server(root, site_password(root), os.environ.get('FDB_WEB_BIND') or '127.0.0.1', port, os.environ.get('FDB_WEB_SECURE_COOKIE') == '1')
     stop = threading.Event()
     if days > 0:
-        threading.Thread(target=scheduler, args=(days, stop, watch_hours), daemon=True, name='routine').start()
+        threading.Thread(target=scheduler, args=(days, stop, watch_hours, mail_hours), daemon=True, name='routine').start()
     print('fdb-web ' + VERSION + ' (tool ' + TOOL_VERSION + ') on ' + server.server_address[0] + ':' + str(server.server_address[1]) + ', data in ' + root, file=sys.stderr, flush=True)
     try:
         server.serve_forever()

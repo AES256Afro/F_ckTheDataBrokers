@@ -403,12 +403,13 @@
     sendBox.addEventListener('change', handsOff);
     put(box, panel('Routine',
       h('p', {}, 'Refreshes the broker list, writes the next 20 letters, and writes reminders for brokers past their deadline. On its own it sends nothing and reads no mail: that needs your app password.'),
-      h('div', { class: o.remembered ? 'note' : 'muted' },
-        o.remembered ? [h('p', {}, 'An app password is kept in memory for this person until the server restarts. The weekly run may use it to:'),
-          h('label', { class: 'check' }, readBox, 'Read the mailbox for replies first'),
-          h('label', { class: 'check' }, sendBox, 'Send what is waiting afterwards'),
-          h('div', { class: 'row' }, btn('Forget the password now', async () => { await act('forget'); toast('Forgotten.'); render(); }, 'small danger'))]
-          : h('p', {}, 'To let the weekly run read replies or send, tick "Keep it in memory" when you next send or read your mailbox.')),
+      h('div', { class: o.remembered_any ? 'note' : 'muted' },
+        o.remembered_any ? [h('p', {}, 'App passwords are kept in memory for this person until the server restarts. This server may use them to:'),
+          h('label', { class: 'check' }, readBox, 'Read the mailboxes for replies' + (o.mail_hours ? (o.mail_hours === 24 ? ' every day' : ' every ' + plural(o.mail_hours, 'hour')) + ', and' : '') + ' before each weekly run'),
+          h('label', { class: 'check' }, sendBox, 'Send what is waiting after each weekly run' + (o.remembered ? '' : ' (needs the main mailbox\'s password kept)')),
+          h('div', { class: 'row' }, btn('Forget the passwords now', async () => { await act('forget'); toast('Forgotten.'); render(); }, 'small danger'))]
+          : h('p', {}, 'To let this server read replies or send on its own, tick "Keep it in memory" when you next test a mailbox, send, or read your mailbox.')),
+      o.last_mail_sync ? h('p', { class: 'muted' }, 'Mailboxes last read ' + new Date(o.last_mail_sync * 1000).toLocaleString() + '. ' + (o.last_mail_result || '')) : null,
       h('div', { class: 'row' }, btn('Run it now', async () => {
         const r = await act('routine', { limit: 20 });
         toast(plural(r.letters_written, 'letter') + ' and ' + plural(r.reminders_written, 'reminder') + ' written, ' + fmt(r.new_brokers) + ' new brokers. ' + (r.notes || []).join(' '));
@@ -442,6 +443,141 @@
       o.due_soon.length ? panel('Due in the next two weeks', dueTable(o.due_soon, false)) : null,
       o.activity.length ? panel('Recent activity', h('ol', { class: 'log' }, o.activity.map((a) => h('li', {}, a.day + '  ', h('strong', {}, a.broker), ' ', requestLink(a.ref), '  ' + a.text)))) : null,
     ];
+  }
+
+  // One mailbox's settings and the guide for its provider. The main mailbox sends and is read; the others are only read.
+  function mailboxForm(o, saved, main) {
+    const P = o.providers;
+    let current = saved.provider || (main ? o.provider_guess : '') || 'other';
+    if (!P[current]) current = 'other';
+    const provider = h('select', {}, Object.entries(P).map(([key, p]) => h('option', { value: key, selected: key === current }, p.label)));
+    const input = (value, attrs) => h('input', Object.assign({ value: value || '' }, attrs));
+    const f = {
+      address: main ? null : input(saved.address, { type: 'email', required: true, maxlength: 200, placeholder: 'name@example.com' }),
+      smtp_host: main ? input(saved.smtp_host, { placeholder: o.smtp_host || 'smtp.example.com', maxlength: 253 }) : null,
+      smtp_port: main ? input(saved.smtp_port, { placeholder: '587', inputmode: 'numeric', class: 'short', maxlength: 5 }) : null,
+      imap_host: input(saved.imap_host, { placeholder: 'imap.example.com', maxlength: 253 }),
+      imap_port: input(saved.imap_port, { placeholder: '993', inputmode: 'numeric', class: 'short', maxlength: 5 }),
+      user: input(main ? saved.smtp_user : saved.user, { placeholder: main ? (o.profile || {}).email || '' : 'the address above', maxlength: 200 }),
+      folders: input(main ? saved.imap_folders : saved.folders, { placeholder: 'INBOX', maxlength: 500 }),
+      ssl: h('input', { type: 'checkbox', checked: saved.ssl === '1' }),
+      tls_cert: h('textarea', { class: 'cert', spellcheck: 'false', placeholder: '-----BEGIN CERTIFICATE-----' }),
+    };
+    f.tls_cert.value = saved.tls_cert || '';
+    const preset = (key) => (P[key] || {}).fill || {};
+    // A mailbox set up for the first time starts with its provider's servers filled in.
+    if (!saved.provider) for (const [key, value] of Object.entries(preset(current))) if (f[key] && !f[key].value) f[key].value = value;
+    const guide = h('div', { class: 'guide' });
+    const certBox = h('details', { open: Boolean(saved.tls_cert) || current === 'proton' });
+    const showGuide = () => {
+      const p = P[provider.value] || P.other;
+      fill(guide, h('ol', { class: 'howto' }, p.steps.map((step) => h('li', {}, linkify(step)))), p.note ? h('p', { class: 'muted' }, linkify(p.note)) : null);
+    };
+    provider.addEventListener('change', () => {
+      const before = preset(current), after = preset(provider.value);
+      for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        if (!f[key]) continue;
+        if (key in after) f[key].value = after[key];
+        else if (f[key].value === before[key]) f[key].value = '';
+      }
+      current = provider.value;
+      if (current === 'proton') certBox.open = true;
+      showGuide();
+    });
+    showGuide();
+
+    const certNote = h('div', { class: 'result' }, saved.fingerprint ? h('p', { class: 'muted' }, 'Trusted now: SHA-256 ', h('span', { class: 'mono print' }, saved.fingerprint)) : null);
+    const servers = () => Object.assign({ main, imap_host: f.imap_host.value, imap_port: f.imap_port.value, ssl: f.ssl.checked },
+      main ? { smtp_host: f.smtp_host.value, smtp_port: f.smtp_port.value } : {});
+    const fetchCert = btn('Fetch it from the server', async () => {
+      const r = await act('mail_cert', servers());
+      if (r.public) {
+        f.tls_cert.value = '';
+        fill(certNote, h('p', {}, r.said));
+        return;
+      }
+      f.tls_cert.value = r.cert;
+      fill(certNote, h('div', { class: 'note' },
+        h('p', {}, 'Shown by ' + r.from + ': issued to ' + (r.subject || 'no name') + ' by ' + (r.issuer || 'no name') + (r.until ? ', valid until ' + r.until : '') + '.'),
+        h('p', {}, 'SHA-256 ', h('span', { class: 'mono print' }, r.fingerprint)),
+        h('p', {}, 'Save to trust it. Fetch it only while you know the server is yours, such as Bridge running beside this site.')));
+    }, 'small');
+
+    const values = () => Object.assign({ provider: provider.value, imap_host: f.imap_host.value, imap_port: f.imap_port.value, ssl: f.ssl.checked, tls_cert: f.tls_cert.value },
+      main ? { smtp_host: f.smtp_host.value, smtp_port: f.smtp_port.value, smtp_user: f.user.value, imap_folders: f.folders.value }
+        : { id: saved.id || '', address: f.address.value, user: f.user.value, folders: f.folders.value });
+    // The server fills an empty server or port from the provider; the form shows what was kept.
+    const save = async () => {
+      if (main) {
+        const r = await act('mail_settings', values());
+        Object.assign(saved, r.mail, { provider: r.mail.provider || 'other' });
+        for (const [key, name] of [['smtp_host', 'smtp_host'], ['smtp_port', 'smtp_port'], ['imap_host', 'imap_host'], ['imap_port', 'imap_port']]) f[key].value = r.mail[name];
+      } else {
+        const r = await act('mailbox_save', values());
+        Object.assign(saved, r.mailbox);
+        f.imap_host.value = r.mailbox.imap_host;
+        f.imap_port.value = r.mailbox.imap_port;
+      }
+    };
+    const password = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false' });
+    const keep = h('input', { type: 'checkbox' });
+    const checks = h('div', { class: 'result' });
+    let form = null;
+    const tester = btn('Save and test the connection', async () => {
+      if (!form.reportValidity()) return;
+      await save();
+      let r;
+      try {
+        r = await act('mail_test', { mailbox: main ? 'main' : saved.id, password: password.value, remember: keep.checked });
+      } finally {
+        password.value = '';
+      }
+      fill(checks, h('ul', { class: 'log' }, r.checks.map((c) => h('li', {}, stamp(c.ok ? 'done' : 'refused', c.ok ? 'works' : 'failed'), ' ', h('strong', {}, c.what), '. ', c.said))));
+    });
+    form = formOf(async () => {
+      const added = !main && !saved.id;
+      await save();
+      toast('Saved.');
+      if (added) render();
+    },
+    main ? null : field('Address', f.address, 'Where brokers may write to you.'),
+    field('Provider', provider),
+    guide,
+    main ? h('div', { class: 'grid2' }, field('Sending server', f.smtp_host), field('Sending port', f.smtp_port, '587, or 465 for SSL from the first byte.')) : null,
+    h('div', { class: 'grid2' }, field('Reading server', f.imap_host, main ? 'Worked out from the sending server when empty.' : ''), field('Reading port', f.imap_port, '993 unless the guide says otherwise.')),
+    h('div', { class: 'grid2' }, field('Sign-in name', f.user, 'Only if it is not the address.'), field('Folders to read', f.folders, 'Separated by commas. INBOX when empty.')),
+    h('label', { class: 'check' }, f.ssl, 'SSL from the first byte on any port, instead of STARTTLS'),
+    put(certBox, h('summary', {}, 'Certificate'),
+      h('p', { class: 'muted' }, 'Only for a server that makes its own certificate, such as Proton Mail Bridge. Leave it empty for Gmail and other providers.'),
+      field('Trusted certificate', f.tls_cert), h('div', { class: 'row' }, fetchCert), certNote),
+    h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Save')),
+    h('h3', {}, 'Test'),
+    field('App password', password, 'Used for the test only. It is never saved.'),
+    h('label', { class: 'check' }, keep, 'Keep it in memory until the server restarts, so the daily read and the weekly routine can use it. It is never written to disk.'),
+    h('div', { class: 'row' }, tester), checks);
+    return form;
+  }
+
+  function mailboxesPanel(o) {
+    const P = o.providers;
+    const labelOf = (key) => (P[key] || P.other).label;
+    return panel('Mailboxes',
+      o.outlook ? h('div', { class: 'caution' }, h('p', {}, 'Outlook.com, Hotmail and Live take only Microsoft\'s own sign-in, so letters cannot be sent or replies read from here. Open each letter in your mail app instead.')) : null,
+      o.profile ? [h('h3', {}, 'Main mailbox: ' + o.profile.email), h('p', { class: 'muted' }, 'Letters go out from it, and replies come back to it.'),
+        o.outlook ? null : mailboxForm(o, Object.assign({}, o.mail), true)]
+        : h('p', {}, 'Save your details first: the main mailbox is the email address given there.'),
+      h('h3', {}, 'Other mailboxes to read'),
+      h('p', { class: 'muted' }, 'Up to ' + o.mailboxes_most + ', only read and never sent from. Brokers often write to the address they already hold, and some send confirmation links there, so a mailbox brokers know is worth reading too.'),
+      (o.mailboxes || []).map((m) => h('details', { class: 'mailbox' },
+        h('summary', {}, m.address + ', ' + labelOf(m.provider) + (m.remembered ? ', password kept in memory' : '')),
+        mailboxForm(o, Object.assign({}, m), false),
+        h('div', { class: 'row' }, btn('Remove this mailbox', async () => {
+          if (!confirm('Stop reading ' + m.address + '? Its settings go, and its password if one is kept in memory.')) return;
+          await act('mailbox_remove', { id: m.id });
+          toast('Removed.');
+          render();
+        }, 'small danger')))),
+      (o.mailboxes || []).length < o.mailboxes_most ? h('details', { class: 'mailbox' }, h('summary', {}, 'Add a mailbox to read'), mailboxForm(o, {}, false)) : null);
   }
 
   VIEWS.details = async (box) => {
@@ -479,27 +615,7 @@
     h('details', {}, h('summary', {}, 'Your own domain'), field('Catch-all domain', f.alias_domain, 'Optional. Each broker is then written from an address of its own at this domain.')),
     h('div', { class: 'row' }, h('button', { type: 'submit', class: 'primary' }, 'Save details'))), result));
 
-    const m = o.mail || {};
-    const mail = {
-      smtp_host: h('input', { value: m.smtp_host, placeholder: o.smtp_host || 'smtp.example.com', maxlength: 253 }),
-      smtp_port: h('input', { value: m.smtp_port, placeholder: '587', inputmode: 'numeric', class: 'short', maxlength: 5 }),
-      smtp_user: h('input', { value: m.smtp_user, placeholder: p.email || '', maxlength: 200 }),
-      imap_host: h('input', { value: m.imap_host, placeholder: 'imap.example.com', maxlength: 253 }),
-      imap_folders: h('input', { value: m.imap_folders, placeholder: 'INBOX', maxlength: 500 }),
-    };
-    put(box, panel('Mail server',
-      o.outlook ? h('div', { class: 'caution' }, h('p', {}, 'Outlook.com, Hotmail and Live take only Microsoft\'s own sign-in, so letters cannot be sent or replies read from here. Open each letter in your mail app instead.')) : null,
-      h('p', {}, o.smtp_host ? 'Your provider is known: letters go out through ' + o.smtp_host + '. Fill these in only to change that.' : 'Gmail, Yahoo and iCloud need nothing here. For another provider, give its sending server; its help pages list it.'),
-      formOf(async () => {
-        const args = {};
-        for (const [key, input] of Object.entries(mail)) args[key] = input.value;
-        await act('mail_settings', args);
-        toast('Mail server saved.');
-      },
-      h('div', { class: 'grid2' }, field('Sending server', mail.smtp_host), field('Port', mail.smtp_port, '587, or 465 for a server encrypted from the start.')),
-      h('div', { class: 'grid2' }, field('Sign-in name', mail.smtp_user, 'Only if it is not your email address.'), field('Reading server', mail.imap_host, 'Optional. Worked out from the sending server.')),
-      field('Folders to read', mail.imap_folders, 'Optional, separated by commas. INBOX when empty.'),
-      h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Save mail server')))));
+    put(box, mailboxesPanel(o));
   };
 
   VIEWS.brokers = async (box) => {
@@ -840,23 +956,41 @@
     }, field('Their reply', reply), h('div', { class: 'grid2' }, field('Or load a saved email', file, 'A .eml or .txt file.'), field('Reference', ref, 'Optional when the reply contains it.')),
     h('div', { class: 'row' }, h('button', { type: 'submit', class: 'primary' }, 'Read it'))), result));
 
-    const password = passwordBox(o);
+    // One password field for each mailbox that can be read: the main one, unless it is Outlook, and the others.
+    const boxes = (o.outlook ? [] : [{ id: 'main', address: o.profile.email, remembered: o.remembered }])
+      .concat((o.mailboxes || []).map((m) => ({ id: m.id, address: m.address, remembered: m.remembered })))
+      .map((b) => Object.assign(b, { input: h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false' }) }));
+    const keep = h('input', { type: 'checkbox' });
     const found = h('div', { class: 'result' });
+    const several = boxes.length > 1;
     put(box, panel('Read my mailbox',
-      o.outlook ? h('div', { class: 'caution' }, h('p', {}, 'Outlook.com, Hotmail and Live cannot be read from here. Paste each reply above.')) : [
-        h('p', {}, 'Opens your mailbox read-only and reads only mail about your requests, from the broker\'s own domain. Messages are not marked as read. The app password is used for this run and never saved.'),
+      o.outlook ? h('div', { class: 'caution' }, h('p', {}, 'Outlook.com, Hotmail and Live cannot be read from here. Paste each reply above.')) : null,
+      boxes.length ? [
+        h('p', {}, 'Opens ' + (several ? 'each mailbox' : 'your mailbox') + ' read-only and reads only mail about your requests, from the broker\'s own domain. Messages are not marked as read. '
+          + (several ? 'Each app password is used for this run and never saved; a mailbox left empty is passed over unless its password is kept in memory.' : 'The app password is used for this run and never saved.')),
         formOf(async () => {
+          const args = { remember: keep.checked, passwords: {} };
+          for (const b of boxes) {
+            if (b.id === 'main') args.password = b.input.value;
+            else args.passwords[b.id] = b.input.value;
+          }
           let r;
           try {
-            r = await act('inbox', password.args());
+            r = await act('inbox', args);
           } finally {
-            password.clear();
+            boxes.forEach((b) => { b.input.value = ''; });
           }
-          fill(found, h('p', {}, plural(r.replies.length, 'new reply', 'new replies') + '.'),
-            r.missing_folders.length ? h('div', { class: 'caution' }, h('p', {}, 'Not read, because your mailbox has no folder named: ' + r.missing_folders.join(', '))) : null,
-            r.replies.map(replyCard));
+          fill(found, r.mailboxes.length > 1
+            ? h('ul', { class: 'log' }, r.mailboxes.map((m) => h('li', {}, h('strong', {}, m.address), ': ', m.problem || plural(m.read, 'new reply', 'new replies') + '.')))
+            : h('p', {}, plural(r.replies.length, 'new reply', 'new replies') + '.'),
+          r.missing_folders.length ? h('div', { class: 'caution' }, h('p', {}, 'Not read, because there is no folder named: ' + r.missing_folders.join(', '))) : null,
+          r.replies.map(replyCard));
           counts();
-        }, password.parts, h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Check my mailbox')))],
+        },
+        boxes.map((b) => field(several ? 'App password for ' + b.address : 'App password', b.input, b.remembered ? 'Optional: one is kept in memory.' : '')),
+        boxes.every((b) => b.remembered) ? null : h('label', { class: 'check' }, keep, 'Keep ' + (several ? 'them' : 'it') + ' in memory until the server restarts, so the daily read and the weekly routine can use ' + (several ? 'them' : 'it') + '. Never written to disk.'),
+        h('div', { class: 'row' }, h('button', { type: 'submit' }, several ? 'Check my mailboxes' : 'Check my mailbox')))] : null,
+      h('p', { class: 'muted' }, 'Providers, servers and other mailboxes are set under ', h('a', { href: '#/details' }, 'Your details'), '.'),
       found));
 
     const kind = h('select', {}, o.kinds.map((k) => h('option', { value: k }, k.replace(/_/g, ' '))));

@@ -25,7 +25,7 @@ With Docker:
 docker run -d --name fdb-web -p 8792:8080 -v fdb-data:/data \
   -e FDB_WEB_PASSWORD='a long site password' \
   -e FDB_LLM_URL=http://host.docker.internal:11434 --add-host host.docker.internal:host-gateway \
-  ghcr.io/aes256afro/f_ckthedatabrokers:0.1.0
+  ghcr.io/aes256afro/f_ckthedatabrokers:0.2.0
 ```
 
 On BoxPilot it installs from its catalog card, with the password generated and Ollama connected.
@@ -40,6 +40,7 @@ On BoxPilot it installs from its catalog card, with the password generated and O
 | `FDB_WEB_PORT` | `8080` | Port |
 | `FDB_WEB_SECURE_COOKIE` | off | `1` marks the session cookie Secure. It is also set when a proxy sends `X-Forwarded-Proto: https` |
 | `FDB_AUTO_DAYS` | `7` | Days between scheduled runs. `0` turns the scheduler off |
+| `FDB_MAIL_HOURS` | `24` | Hours between mailbox reads, between weekly runs, for people who allowed reading and kept a password. `0` turns them off |
 | `FDB_WATCH_HOURS` | `6` | Hours between website checks. `0` turns them off |
 | `FDB_LLM_URL` | none | Language model address: Ollama (`http://host:11434`) or any OpenAI-compatible server (`.../v1`) |
 | `FDB_LLM_MODEL` | `qwen3:30b-a3b` | Model name. It must support tool calls |
@@ -54,6 +55,35 @@ On BoxPilot it installs from its catalog card, with the password generated and O
 Everything after `FDB_WATCH_HOURS` can also be set on the Settings page. An environment variable wins over the page.
 The tool's own variables (`FDB_SMTP_HOST` and the rest) are set per person on the Your details page instead.
 
+## Mailboxes
+
+Each person has a main mailbox, the address letters go out from and replies come back to, and up to three more that are
+only read. Brokers often write to the address they already hold, and some send confirmation links there, so when letters
+go from a new address it is worth reading the old one too. Your details, Mailboxes has a guide for each provider and a
+button that signs in to the servers and stops there, sending nothing and changing nothing.
+
+- **Gmail.** Turn on 2-Step Verification, make an app password at https://myaccount.google.com/apppasswords, and use it
+  here. IMAP is always on for personal accounts. The servers are filled in, and `[Gmail]/Spam` is read with the inbox.
+- **Proton Mail.** Proton has no IMAP or SMTP of its own: Proton Mail Bridge (paid plans only) provides them, and it
+  answers only on the computer it runs on. On a home server, run it in Docker beside this site, for example with the
+  community image [shenxn/protonmail-bridge](https://github.com/shenxn/protonmail-bridge-docker) (not made by Proton):
+
+  ```sh
+  docker run --rm -it -v protonmail:/root shenxn/protonmail-bridge init    # then: login, info, exit
+  docker run -d --name protonmail-bridge --restart unless-stopped -v protonmail:/root \
+    --network <this site's Docker network> shenxn/protonmail-bridge
+  ```
+
+  On BoxPilot the site's network is `bp-fck-the-data-brokers_default`. The Proton choice fills in `protonmail-bridge`,
+  sending port 25 and reading port 143. The password is the one `info` shows, never the Proton password. Bridge makes
+  its own certificate: Fetch it from the server shows its fingerprint, and Save trusts exactly that certificate for both
+  servers. Bridge's exported `cert.pem` can be pasted instead.
+- **Another provider.** Its sending and reading servers, ports and an app password. Outlook.com, Hotmail and Live take
+  only Microsoft's own sign-in and cannot be connected.
+
+With a password kept in memory and reading allowed under Overview, Routine, the server reads the mailboxes every
+`FDB_MAIL_HOURS` and before each weekly run, and sends a notification when replies came in.
+
 ## How it keeps things safe
 
 - One site password. Five wrong tries pause sign-in for a minute. Sessions live in memory and last 12 hours.
@@ -63,8 +93,13 @@ The tool's own variables (`FDB_SMTP_HOST` and the rest) are set per person on th
   nothing else, so text from brokers and replies cannot run as code.
 - Each person's record is a separate folder, used as the tool's `FDB_HOME` while their work runs. One person's work
   runs at a time, because the tool reads its settings from the environment.
-- The mailbox app password is handed to the tool for one run. A person may choose to keep it in memory until the
-  server restarts, so the weekly run can read replies and send; it is never written to disk, a log or the environment.
+- Each mailbox's app password is handed to the tool for one run. A person may choose to keep it in memory until the
+  server restarts, so the daily read and the weekly run can use it; it is never written to disk, a log or the
+  environment.
+- A mail server's certificate is checked against the public authorities, unless the person saved a certificate for
+  it. Then that exact certificate is required and nothing else is accepted; its name is not compared, because Bridge
+  makes its certificate for 127.0.0.1 and is reached under a container name. Fetching a certificate to look at signs
+  in to nothing.
 - Website watch connects only to public addresses. The name is looked up once, every address it gives must be public,
   the connection goes to the checked address, and each redirect is checked the same way.
 

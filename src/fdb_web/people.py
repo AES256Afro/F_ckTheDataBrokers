@@ -18,11 +18,15 @@ from fuck_data_brokers import errors
 LOCK = threading.RLock()
 
 ID = re.compile(r'p-[0-9a-f]{8}')
-HOST = re.compile(r'(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+')
+# One label is allowed: a container on the same Docker network, such as protonmail-bridge, has no dots in its name.
+HOST = re.compile(r'(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*')
 # Every variable the tool reads for mail. Each person's own values are put in place for their work and taken away after,
 # and FDB_SMTP_PASS is never set: the app password is handed to the tool directly and never sits in the environment.
 MAIL_ENV = {'smtp_host': 'FDB_SMTP_HOST', 'smtp_port': 'FDB_SMTP_PORT', 'smtp_user': 'FDB_SMTP_USER', 'imap_host': 'FDB_IMAP_HOST', 'imap_folders': 'FDB_IMAP_FOLDERS'}
 CLEARED = ('FDB_SMTP_PASS', 'FDB_SMTP_SSL')
+# Kept beside those for the web interface's own connections: the provider whose guide was followed, the reading port,
+# SSL from the first byte on any port, and a server certificate trusted by itself (Proton Mail Bridge makes its own).
+MAIL_KEYS = tuple(MAIL_ENV) + ('provider', 'imap_port', 'ssl', 'tls_cert')
 
 ROOT = None
 
@@ -130,30 +134,7 @@ def remove(pid, confirm):
 
 def mail_settings(pid):
     saved = meta(pid).get('mail') or {}
-    return {key: str(saved.get(key) or '') for key in MAIL_ENV}
-
-
-def save_mail_settings(pid, args):
-    out = {}
-    for key in ('smtp_host', 'imap_host'):
-        value = str(args.get(key) or '').strip().lower()
-        if value and not HOST.fullmatch(value):
-            raise errors.Oops('That does not look like a server name, such as smtp.example.com.')
-        out[key] = value
-    port = str(args.get('smtp_port') or '').strip()
-    if port and not (port.isdigit() and 1 <= int(port) <= 65535):
-        raise errors.Oops('The port must be a number between 1 and 65535.')
-    out['smtp_port'] = port
-    user = str(args.get('smtp_user') or '').strip()
-    if len(user) > 200 or not user.isprintable() or ' ' in user:
-        raise errors.Oops('The sign-in name cannot contain spaces.')
-    out['smtp_user'] = user
-    folders = ','.join(name.strip() for name in str(args.get('imap_folders') or '').split(',') if name.strip())
-    if len(folders) > 500 or not folders.isprintable():
-        raise errors.Oops('Give folder names separated by commas.')
-    out['imap_folders'] = folders
-    update_meta(pid, mail=out)
-    return out
+    return {key: str(saved.get(key) or '') for key in MAIL_KEYS}
 
 
 @contextlib.contextmanager
@@ -167,9 +148,12 @@ def wearing(pid):
             for name in names:
                 os.environ.pop(name, None)
             os.environ['FDB_HOME'] = str(home)
-            for key, value in mail_settings(pid).items():
-                if value:
-                    os.environ[MAIL_ENV[key]] = value
+            settings = mail_settings(pid)
+            for key, name in MAIL_ENV.items():
+                if settings[key]:
+                    os.environ[name] = settings[key]
+            if settings['ssl']:
+                os.environ['FDB_SMTP_SSL'] = '1'
             yield home
         finally:
             for name, value in before.items():

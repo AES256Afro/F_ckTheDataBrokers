@@ -16,6 +16,7 @@ cleanly. Each milestone below lists what it adds and the gap in the command-line
 | M8 | Reply triage by the LLM, taught only with approval | done |
 | M9 | Exposure checks: breached email, people-search listings | done |
 | M10 | Website watch, scam check, DNS advice | done |
+| M11 | Gmail and Proton Mail: provider guides, Bridge's certificate, more mailboxes, connection test, daily read | done |
 
 ## M1 Base interface
 
@@ -90,6 +91,19 @@ be in the reply, then shown with a button to teach it. Nothing is taught without
   up. The suspicious link itself is never fetched. The result can be saved as evidence.
 - DNS advice: how to put a filtering resolver (Pi-hole, Quad9) in front of the household.
 
+## M11 Gmail and Proton Mail
+
+- Your details, Mailboxes: a provider list (Gmail, Proton Mail through Bridge, another provider) with numbered steps and
+  links, and the servers and ports filled in. A field left empty on saving takes the provider's value.
+- Proton Mail Bridge: reading on any port with STARTTLS, and a saved certificate trusted on its own for sending and
+  reading, fetched from the server or pasted from Bridge's export.
+- Up to three more mailboxes per person, only read, each with its own password. Replies page asks for one password per
+  mailbox; one that fails is reported and the others are still read.
+- Save and test: signs in to the sending and reading servers, checks the folders exist, sends nothing.
+- Daily read (`FDB_MAIL_HOURS`) of every mailbox whose password is kept in memory, for people who allowed reading.
+- The tool's own code is unchanged: the reader's connect function and the sender's certificate check are given these
+  settings from `src/fdb_web/mailboxes.py`.
+
 ## Network calls the web interface adds
 
 All are opt-in or set by the site owner:
@@ -102,6 +116,7 @@ All are opt-in or set by the site owner:
 | SearXNG (`FDB_SEARCH_URL`) | Listing scan |
 | The watched sites | Website watch |
 | rdap.org | Scam check, domain age |
+| The person's own mail servers | Sending, reading, the connection test, fetching a certificate |
 
 Fetches to addresses on the local network or the server itself are refused for watched sites and for anything a page
 supplies. The LLM, SearXNG and notification endpoints are set by the site owner and may be local.

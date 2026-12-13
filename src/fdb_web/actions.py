@@ -5,15 +5,14 @@ import csv
 import email
 import email.policy
 import html
-import imaplib
 import io
 import re
 import smtplib
 import time
 
-from fuck_data_brokers import addresses, clock, commands, errors, formcheck, inbound, laws, outbound, pages, person, records, replies, roster, storage, tracker
+from fuck_data_brokers import addresses, clock, commands, errors, formcheck, laws, outbound, pages, person, records, replies, roster, storage, tracker
 
-from . import people
+from . import mailboxes, people
 
 
 def number(value, default, low, high):
@@ -38,16 +37,25 @@ def yes(args, key):
 REMEMBERED = {}
 
 
-def need_password(args, pid=None):
-    """The app password typed for this run, or else the one kept in memory for this person."""
+def main_password(args, pid=None):
+    """The main mailbox's app password typed for this run, else the one kept in memory for this person, else none."""
     password = args.get('password')
     if isinstance(password, str) and password.strip():
         if pid and yes(args, 'remember'):
             REMEMBERED[pid] = password.strip()
         return password.strip()
-    if pid in REMEMBERED:
-        return REMEMBERED[pid]
-    raise errors.Oops('Enter the app password for your mailbox. It is used for this one run and never saved.')
+    return REMEMBERED.get(pid)
+
+
+def need_password(args, pid=None):
+    password = main_password(args, pid)
+    if not password:
+        raise errors.Oops('Enter the app password for your mailbox. It is used for this one run and never saved.')
+    return password
+
+
+def kept_any(pid):
+    return pid in REMEMBERED or mailboxes.kept_any(pid)
 
 
 def broker_of(state, request):
@@ -61,12 +69,14 @@ def day(stamp):
 # Where things stand ---------------------------------------------------------------------------------------------
 
 def overview(state, args, pid):
-    data, profile = people.meta(pid), state.get('profile')
+    data, profile, mail = people.meta(pid), state.get('profile'), people.mail_settings(pid)
     out = {'profile': profile, 'label': data.get('label', ''), 'places': [{'key': key, 'label': value[0]} for key, value in laws.PLACES.items()],
            'brokers_known': sum(1 for key in state['brokers'] if not key.startswith('app-')), 'auto': bool(data.get('auto')),
-           'last_auto': data.get('last_auto', 0), 'last_auto_result': data.get('last_auto_result'), 'mail': people.mail_settings(pid),
-           'kinds': [kind for kind in replies.MEANING if kind != 'unclear'], 'remembered': pid in REMEMBERED,
-           'auto_read': bool(data.get('auto_read')), 'auto_send': bool(data.get('auto_send'))}
+           'last_auto': data.get('last_auto', 0), 'last_auto_result': data.get('last_auto_result'), 'mail': dict(mail, fingerprint=mailboxes.fingerprint(mail['tls_cert'])),
+           'kinds': [kind for kind in replies.MEANING if kind != 'unclear'], 'remembered': pid in REMEMBERED, 'remembered_any': kept_any(pid),
+           'auto_read': bool(data.get('auto_read')), 'auto_send': bool(data.get('auto_send')), 'mailboxes': mailboxes.described(pid),
+           'mailboxes_most': mailboxes.MOST, 'providers': mailboxes.PROVIDERS, 'provider_guess': mail['provider'] or mailboxes.guess((profile or {}).get('email')),
+           'mail_hours': mailboxes.sync_hours(), 'last_mail_sync': data.get('last_mail_sync', 0), 'last_mail_result': data.get('last_mail_result', '')}
     if not profile:
         return out
     counts = {}
@@ -128,7 +138,32 @@ def setup(state, args, pid):
 
 
 def mail_settings(state, args, pid):
-    return {'mail': people.save_mail_settings(pid, args)}
+    return {'mail': mailboxes.save_main(pid, args)}
+
+
+def mailbox_save(state, args, pid):
+    return {'mailbox': mailboxes.save_box(pid, args, (state.get('profile') or {}).get('email'))}
+
+
+def mailbox_remove(state, args, pid):
+    mailboxes.remove_box(pid, text(args, 'id', 40))
+    return {'removed': True}
+
+
+def mail_cert(state, args, pid):
+    return mailboxes.fetch(args, state.get('profile'))
+
+
+def mail_test(state, args, pid):
+    """Sign in to a mailbox's servers with its app password, the way sending and reading would, and stop there."""
+    profile, which = person.need_profile(state), text(args, 'mailbox', 40) or 'main'
+    if which == 'main':
+        return {'checks': mailboxes.test_main(pid, profile, need_password(args, pid))}
+    box = mailboxes.find(pid, which)
+    password = mailboxes.password_for(pid, box, args.get('password'), yes(args, 'remember'))
+    if not password:
+        raise errors.Oops('Enter the app password for ' + box['address'] + '. It is used for this one test and never saved.')
+    return {'checks': mailboxes.test_box(box, password)}
 
 
 def schedule(state, args, pid):
@@ -140,11 +175,12 @@ def hands_off(state, args, pid):
     """What the weekly routine may do with a kept app password: read the mailbox, and send."""
     person.need_profile(state)
     data = people.update_meta(pid, auto_read=yes(args, 'read'), auto_send=yes(args, 'send'))
-    return {'auto_read': data['auto_read'], 'auto_send': data['auto_send'], 'remembered': pid in REMEMBERED}
+    return {'auto_read': data['auto_read'], 'auto_send': data['auto_send'], 'remembered': kept_any(pid)}
 
 
 def forget(state, args, pid):
     REMEMBERED.pop(pid, None)
+    mailboxes.forget(pid)
     return {'remembered': False}
 
 
@@ -153,19 +189,24 @@ def scheduled(state, args, pid):
     send if allowed. A part that fails is noted and the rest still runs."""
     data, password, early = people.meta(pid), REMEMBERED.get(pid), []
     read = sent = None
-    if password and data.get('auto_read'):
+    if data.get('auto_read') and kept_any(pid):
         try:
-            missing = []
-            read = len(inbound.inbox(state, password, missing=missing))
-        except (imaplib.IMAP4.error, OSError, errors.Oops) as problem:
-            early.append('The mailbox was not read: ' + (str(problem) or type(problem).__name__)[:200])
+            got = mailboxes.read_all(state, pid, person.need_profile(state), password)
+        except errors.Oops as problem:
+            early.append('The mailbox was not read: ' + str(problem)[:300])
+        else:
+            read = len(got['replies'])
+            early += [m['address'] + ' was not read: ' + m['problem'] for m in got['mailboxes'] if m['problem']]
+            people.update_meta(pid, last_mail_sync=int(time.time()), last_mail_result=mailboxes.summary(got))
     done = tracker.routine(state, number(args.get('limit'), 20, 1, 200))
     done.pop('send_page', None)
     done.pop('forms_page', None)
     done['notes'] = early + done.get('notes', [])
     if password and data.get('auto_send') and outbound.smtp_host(state['profile']):
         try:
-            sent = len(tracker.send_all(state, max(20, number(args.get('limit'), 20, 1, 200)), password))
+            with mailboxes.sending(pid):
+                sent = len(tracker.send_all(state, max(20, number(args.get('limit'), 20, 1, 200)),
+                                            mailboxes.tidy(password, people.mail_settings(pid)['provider'] or mailboxes.guess(state['profile']['email']))))
         except smtplib.SMTPException as problem:
             done['notes'].append('Nothing was sent: ' + outbound.explain(problem))
         except (OSError, errors.Oops) as problem:
@@ -174,6 +215,18 @@ def scheduled(state, args, pid):
     done.update(replies_read=read, sent_count=sent, overview=dict(progress(state), status=tracker.status(state)))
     people.update_meta(pid, last_auto=int(time.time()), last_auto_result=summary(done))
     return done
+
+
+def mail_sync(state, args, pid):
+    """The daily read, for whoever allowed reading, of every mailbox whose app password is kept in memory."""
+    profile = person.need_profile(state)
+    try:
+        got = mailboxes.read_all(state, pid, profile, REMEMBERED.get(pid))
+        result = mailboxes.summary(got)
+    except errors.Oops as problem:
+        got, result = {'replies': []}, 'Not read: ' + str(problem)[:300]
+    people.update_meta(pid, last_mail_sync=int(time.time()), last_mail_result=result)
+    return {'replies': len(got['replies']), 'result': result}
 
 
 def routine(state, args, pid):
@@ -348,11 +401,13 @@ def send(state, args, pid):
         raise errors.Oops('The tool does not know the sending server for ' + (addresses.email_domain(profile['email']) or 'your address') + '. '
                           'Enter it under Your details, Mail server, or open each letter in your mail app instead.')
     try:
-        done = tracker.send_all(state, number(args.get('limit'), 20, 1, 200), password)
+        with mailboxes.sending(pid):
+            done = tracker.send_all(state, number(args.get('limit'), 20, 1, 200),
+                                    mailboxes.tidy(password, people.mail_settings(pid)['provider'] or mailboxes.guess(profile['email'])))
     except smtplib.SMTPException as problem:
         raise errors.Oops(outbound.explain(problem)) from None
     except OSError as problem:
-        raise errors.Oops('Could not reach your mail server: ' + (str(problem) or type(problem).__name__)) from None
+        raise errors.Oops(mailboxes.trouble(problem, 'your sending server')) from None
     held = sorted(set(tracker.held(state).values()))
     return {'sent': done, 'held': held, 'held_note': tracker.HELD if held else '', 'left': len(records.unsent(state))}
 
@@ -405,16 +460,11 @@ def shared_rules(state, args, pid):
 
 
 def inbox(state, args, pid):
-    password, profile = need_password(args, pid), person.need_profile(state)
-    inbound.imap_host(profile)
-    missing = []
-    try:
-        found = inbound.inbox(state, password, missing=missing)
-    except imaplib.IMAP4.error as problem:
-        raise errors.Oops('Your mailbox refused: ' + str(problem) + ' It wants an app password, not your normal one.') from None
-    except OSError as problem:
-        raise errors.Oops('Could not reach your mailbox: ' + (str(problem) or type(problem).__name__)) from None
-    return {'replies': found, 'missing_folders': missing}
+    """Read the main mailbox and any others that have an app password for this run, typed or kept in memory."""
+    profile = person.need_profile(state)
+    got = mailboxes.read_all(state, pid, profile, main_password(args, pid), args.get('passwords'), yes(args, 'remember'))
+    people.update_meta(pid, last_mail_sync=int(time.time()), last_mail_result=mailboxes.summary(got))
+    return got
 
 
 def teach(state, args, pid):
@@ -475,7 +525,8 @@ BACKUP = 'fdb-web-backup'
 
 
 def backup(state, args, pid):
-    return {'format': BACKUP, 'version': 1, 'made': day(clock.now()), 'label': people.meta(pid).get('label', ''), 'mail': people.mail_settings(pid), 'state': state}
+    return {'format': BACKUP, 'version': 1, 'made': day(clock.now()), 'label': people.meta(pid).get('label', ''), 'mail': people.mail_settings(pid),
+            'mailboxes': mailboxes.listing(pid), 'state': state}
 
 
 def restore(state, args, pid):
@@ -497,10 +548,18 @@ def restore(state, args, pid):
     for ref, r in new['requests'].items():
         if not isinstance(r, dict) or r.get('ref') != ref or r.get('broker') not in new['brokers'] or r.get('state') not in tracker.STATE_WORDS:
             raise errors.Oops('That backup is damaged at request ' + str(ref)[:40] + '.')
+    # Mail settings are checked before anything changes, so a damaged one leaves this person as they were.
+    mail = mailboxes.clean_main(data['mail']) if isinstance(data.get('mail'), dict) else None
+    boxes = []
+    for item in (data.get('mailboxes') or [])[:mailboxes.MOST] if isinstance(data.get('mailboxes'), list) else []:
+        if isinstance(item, dict):
+            boxes.append(mailboxes.clean_box(item, (profile or {}).get('email'), boxes, str(item.get('id') or '')[:20] if re.fullmatch(r'm-[0-9a-f]{8}', str(item.get('id') or '')) else ''))
     state.clear()
     state.update(new)
-    if isinstance(data.get('mail'), dict):
-        people.save_mail_settings(pid, data['mail'])
+    if mail is not None:
+        people.update_meta(pid, mail=mail)
+    if boxes:
+        people.update_meta(pid, mailboxes=boxes)
     return {'requests': len(new['requests']), 'brokers': len(new['brokers'])}
 
 
@@ -526,10 +585,11 @@ ACTIONS = {
     'form_noid': (form_noid, True), 'reply': (reply, True), 'inbox': (inbox, True), 'teach': (teach, True), 'requests': (requests, True),
     'request': (request, True), 'their_ref': (their_ref, True), 'chase': (chase, True), 'more': (more, True),
     'letters_for': (letters_for, True), 'shared_rules': (shared_rules, False), 'export': (export, False), 'backup': (backup, False), 'restore': (restore, False),
-    'hands_off': (hands_off, False), 'forget': (forget, False),
+    'hands_off': (hands_off, False), 'forget': (forget, False), 'mailbox_save': (mailbox_save, False), 'mailbox_remove': (mailbox_remove, False),
+    'mail_cert': (mail_cert, False), 'mail_test': (mail_test, False),
 }
 # Run by the server itself, never asked for by the page.
-INTERNAL = {'scheduled': (scheduled, True)}
+INTERNAL = {'scheduled': (scheduled, True), 'mail_sync': (mail_sync, True)}
 
 
 def run(pid, name, args, internal=False):

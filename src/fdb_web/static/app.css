@@ -219,3 +219,8 @@ td.pick { width: 1.6rem; }
 .spark span { flex: 0 0 .5rem; border: 1px solid var(--ink); }
 .spark .up { background: var(--green); } .spark .down { background: var(--red); }
 dd.late, p .late, strong.late { color: var(--red); font-weight: 700; }
+textarea.cert { min-height: 6rem; }
+.howto { margin: .3rem 0 .9rem; padding-left: 1.4rem; max-width: 50rem; }
+.howto li { margin: .3rem 0; }
+details.mailbox { border-top: 1px dotted var(--rule); padding-top: .2rem; }
+.print { word-break: break-all; }

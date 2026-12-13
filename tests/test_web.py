@@ -446,7 +446,7 @@ class HandsOff(WebCase):
         def run_week():
             people.update_meta(pid, last_auto=0)
             with mock.patch('fuck_data_brokers.roster.load_brokers', return_value={'new': 0}), \
-                    mock.patch('fuck_data_brokers.inbound.inbox', side_effect=lambda state, password, missing: read.append(password) or []), \
+                    mock.patch('fuck_data_brokers.inbound.inbox', side_effect=lambda state, password, missing, connect=None: read.append(password) or []), \
                     mock.patch.object(smtplib, 'SMTP', FakeSMTP), mock.patch.object(time, 'sleep', lambda seconds: None), \
                     mock.patch.object(notify, 'send', side_effect=lambda title, message: told.append((title, message)) or ''), \
                     mock.patch.object(stop, 'wait', side_effect=[False, True]):
@@ -590,7 +590,8 @@ class Agent(WebCase):
 
     def test_the_agent_has_no_tool_to_send_mark_sent_read_mail_or_change_details(self):
         names = {tool['function']['name'] for tool in agent.tools()}
-        self.assertFalse(names & {'send', 'mark_sent', 'inbox', 'setup', 'mail_settings', 'restore', 'backup', 'forget', 'hands_off'})
+        self.assertFalse(names & {'send', 'mark_sent', 'inbox', 'setup', 'mail_settings', 'restore', 'backup', 'forget', 'hands_off', 'mailbox_save',
+                                  'mailbox_remove', 'mail_cert', 'mail_test'})
         self.assertTrue(all(tool['function']['description'].startswith('Queue:') for tool in agent.tools() if tool['function']['name'] in agent.CHANGE))
 
     def test_looking_runs_and_changing_waits_for_approval(self):

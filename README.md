@@ -1,6 +1,6 @@
 # f*ck_data_brokers.py
 
-> **This copy adds a web interface** for running the tool on a home server for a household: deadlines and progress, bulk actions, a printable record per request, notifications, an agent on a local language model whose every change waits for your approval, breach and listing checks, website watch and a scam check. See [docs/WEB.md](docs/WEB.md). Everything below describes the command-line tool, which is unchanged.
+> **This copy adds a web interface** for running the tool on a home server for a household: deadlines and progress, bulk actions, a printable record per request, Gmail and Proton Mail (through Proton Mail Bridge) with more than one mailbox read, notifications, an agent on a local language model whose every change waits for your approval, breach and listing checks, website watch and a scam check. See [docs/WEB.md](docs/WEB.md). Everything below describes the command-line tool, which is unchanged.
 
 [![Tests](https://github.com/gary23w/f-ck_data_brokers/actions/workflows/tests.yml/badge.svg)](https://github.com/gary23w/f-ck_data_brokers/actions/workflows/tests.yml)
 [![Stars](https://img.shields.io/github/stars/gary23w/f-ck_data_brokers?style=flat)](https://github.com/gary23w/f-ck_data_brokers/stargazers)
