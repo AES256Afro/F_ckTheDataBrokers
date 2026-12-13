@@ -87,7 +87,8 @@ class HardeningTests(FdbCase):
         self.assertEqual(addresses.clean_email('a.' * 100000 + ' Privacy@Broker.example.com'), 'privacy@broker.example.com')
         self.assertEqual(addresses.clean_email('x' * 50 + 'privacy@broker.example.com'), 'x' * 50 + 'privacy@broker.example.com')
         request = self.sent_request()
-        for flood in ('for more information ', 'if you have more information ', 'a', '<', 'privacy.', 'if you need more details '):
+        for flood in ('for more information ', 'if you have more information ', 'a', '<', 'privacy.', 'if you need more details ',
+                      'we have not found any records ', 'your do not sell request has been processed; ', 'request types we processed: 1. do not sell '):
             replies.read_reply(self.state, request['ref'], flood * (600000 // len(flood)))  # whatever it reads as, it is read promptly
         self.assertLess(time.perf_counter() - started, 30, 'each of these used to take minutes')
         # A form page nested deeper than any real one is an unknown form, not a crash.

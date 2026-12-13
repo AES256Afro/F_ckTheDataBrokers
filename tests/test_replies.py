@@ -369,6 +369,67 @@ class ReplyTests(FdbCase):
         self.assertNotIn('no record', left)
         self.assertEqual(replies.classify(left), replies.classify(theirs))
 
+    def test_a_sale_opt_out_alone_is_not_a_deletion(self):
+        # Issue 136: the letter asks for both, so a reply that confirms only the "do not sell" part closes nothing, and a
+        # list of the request types they processed closes it only when the deletion is among them.
+        for text, kind in {
+            'Your Do Not Sell request has been processed.': 'unclear',
+            'These are the request types we have processed: 1. Do not sell my personal information': 'unclear',
+            'These are the request types we processed: 1. Do not sell my personal information': 'unclear',
+            'You have been opted out of the sale of your personal information.': 'unclear',
+            'Your Do Not Sell request has been processed. We will delete your data within 45 days.': 'received',
+            'These are the request types we processed: 1. Delete my personal information': 'done',
+            'These are the request types we have processed: 1. Do not sell my personal information 2. Delete my personal information': 'done',
+            'We have processed your request to delete your data and your do not sell request.': 'done',
+            'Your data has been deleted and you have been opted out of the sale of your information.': 'done',
+            # a people-search opt-out is the removal of the listing, and stays done
+            'Your listing has been opted out.': 'done',
+            'We have opted you out.': 'done',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+
+    def test_have_not_found_says_nothing_is_held_unless_the_search_goes_on(self):
+        # Issue 137: "have not found" is read as "did not find" was, but only when what was looked for follows the verb
+        # and the sentence does not say the search continues. Read last, so a receipt, a demand or a hedge still wins.
+        for text, kind in {
+            'We did not find any records matching your details.': 'no_record',
+            'We have not found any records matching your details.': 'no_record',
+            'We have not found information in our databases that matches the details you gave.': 'no_record',
+            'We have not been able to find any records matching your details.': 'no_record',
+            'We were not able to locate any information about you.': 'no_record',
+            'Following a search of our systems, we did not identify any personal data relating to you.': 'no_record',
+            'We have not found a match yet. We will review the remaining data and contact you.': 'received',
+            'We have not found any records. Your request remains open while we check our archive.': 'received',
+            'We have not found any records yet and need more time.': 'unclear',
+            'We have not found any records so far.': 'unclear',
+            'We have not yet found any records.': 'unclear',
+            'At this stage we have not found any records, and the search continues.': 'unclear',
+            'We have not found your request in our records.': 'unclear',
+            'We have not found any records matching your details. To proceed, please send a copy of your government-issued ID.': 'wants_id',
+            'We have not found any records. We cannot confirm whether we hold information under another email.': 'unclear',
+            # "did not identify" beside a refusal or a demand is the refusal or the demand (issue 138)
+            'Your email did not identify any personal data we could match, so we cannot verify you.': 'refused',
+            'Your message did not identify any personal data. Please provide your full name and address.': 'wants_details',
+            'We did not identify any problems with your request and will delete your data.': 'received',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+
+    def test_an_auto_reply_that_says_it_confirms_nothing_closes_nothing(self):
+        # Issue 138: an auto-responder said the request "has been processed" only to say it does not confirm that.
+        for text, kind in {
+            'Thank you. This automatic acknowledgement does not constitute confirmation that your request has been processed.': 'received',
+            'This message does not confirm that processing has been completed.': 'received',
+            'This is not a confirmation that your request has been completed.': 'unclear',
+            'Your data has been deleted. This email does not constitute legal advice.': 'done',
+            'Please click on the following link to continue.': 'click_link',
+            'Your data has been deleted. To give feedback, please click on the following link.': 'done',
+            'This mailbox is not a designated channel for data subject requests.': 'use_form',
+            'We do not accept email as a submission method for privacy requests.': 'use_form',
+            'Replies to this automated message are not reviewed.': 'received',
+            'We have your message and are handling it.': 'received',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+
     def test_a_reply_it_cannot_read_is_taught_once_and_read_from_then_on(self):
         request = self.sent_request('california')
         odd = 'Your file is now in the purge queue with our vendor.'
