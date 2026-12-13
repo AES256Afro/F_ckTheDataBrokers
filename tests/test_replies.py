@@ -405,6 +405,9 @@ class ReplyTests(FdbCase):
             'We have not yet found any records.': 'unclear',
             'At this stage we have not found any records, and the search continues.': 'unclear',
             'We have not found your request in our records.': 'unclear',
+            'We did not find your request in our records.': 'unclear',
+            'We did not find your email in our inbox. Please resend it.': 'unclear',
+            'We did not find your request, but we did not find any records about you either.': 'no_record',
             'We have not found any records matching your details. To proceed, please send a copy of your government-issued ID.': 'wants_id',
             'We have not found any records. We cannot confirm whether we hold information under another email.': 'unclear',
             # "did not identify" beside a refusal or a demand is the refusal or the demand (issue 138)
