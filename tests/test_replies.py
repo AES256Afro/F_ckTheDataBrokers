@@ -205,7 +205,13 @@ class ReplyTests(FdbCase):
                      'We did not identify any issues with the form you submitted; your data will be processed within 30 days.',
                      'We could not identify you based on the information you provided.',
                      'The attachment did not contain any personal data about the requester, so we cannot verify you.',
-                     'Our system does not contain any information about the request you mention.'):
+                     'Our system does not contain any information about the request you mention.',
+                     'We do not have a record of the consumer request you sent; please submit it through our portal.',
+                     'We do not have a record of the individual request you mention.',
+                     "We do not have a record of this person's previous request.",
+                     'We received your request. Our team did not identify any records yet; the search takes up to 30 days.',
+                     'We do not have any information about your request yet; we will respond within 45 days.',
+                     'We do not have any data about you yet because your request is still being processed.'):
             self.assertNotEqual(replies.classify(text), 'no_record', text)
 
     def test_a_demand_after_deleted_or_nothing_held_reopens_nothing(self):
