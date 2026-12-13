@@ -90,6 +90,11 @@ class HardeningTests(FdbCase):
         for flood in ('for more information ', 'if you have more information ', 'a', '<', 'privacy.', 'if you need more details ',
                       'we have not found any records ', 'your do not sell request has been processed; ', 'request types we processed: 1. do not sell '):
             replies.read_reply(self.state, request['ref'], flood * (600000 // len(flood)))  # whatever it reads as, it is read promptly
+        # A label for their number with a long run of spaces after it and no number: looking for the number took the cube
+        # of the run's length, and 4000 spaces took over a minute.
+        self.assertEqual(replies.their_ref('Your ticket' + ' ' * 99000 + '!'), '')
+        replies.read_reply(self.state, request['ref'], 'Your ticket' + ' ' * 99000 + '!')
+        self.assertEqual(replies.their_ref('Ticket :  (# 48213'), '48213', 'the spaces it takes between the label and the number are the same')
         self.assertLess(time.perf_counter() - started, 30, 'each of these used to take minutes')
         # A form page nested deeper than any real one is an unknown form, not a crash.
         deep = '<script id="dsar-components-state" type="application/json">' + '[' * 100000 + ']' * 100000 + '</script>'
