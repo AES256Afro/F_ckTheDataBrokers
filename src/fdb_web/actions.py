@@ -12,7 +12,7 @@ import time
 
 from fuck_data_brokers import addresses, clock, commands, errors, formcheck, laws, outbound, pages, person, records, replies, roster, storage, tracker
 
-from . import mailboxes, people
+from . import imports, mailboxes, people
 
 
 def number(value, default, low, high):
@@ -255,7 +255,8 @@ def broker_row(state, key, broker, found):
     return {'key': key, 'name': broker['name'], 'email': broker.get('email', ''), 'form': addresses.form_url(broker) or '', 'website': broker.get('website', ''),
             'source': broker.get('source', ''), 'status': found['status'], 'requests': found['requests'], 'skipped': key in set(state.get('skip', [])),
             'business': bool(broker.get('business')), 'elsewhere': bool(profile.get('place')) and profile['place'] not in broker.get('only', laws.PLACES),
-            'unseen': bool(broker.get('unseen'))}
+            'unseen': bool(broker.get('unseen')), 'imported': (broker.get('imported') or {}).get('from', ''), 'warnings': broker.get('warnings', []),
+            'removable': key.startswith('me-') and not imports.written_to(state, key)}
 
 
 def brokers(state, args, pid):
@@ -274,12 +275,15 @@ def brokers(state, args, pid):
         if region and not (places & commands.BROKER_REGIONS.get(region, set()) if region != 'unspecified' else not places & known):
             continue
         item = broker_row(state, key, broker, row)
-        if show == 'skipped' and not item['skipped'] or show == 'asked' and not item['requests'] or show == 'not_asked' and (item['requests'] or item['skipped']):
+        if (show == 'skipped' and not item['skipped'] or show == 'asked' and not item['requests'] or show == 'not_asked' and (item['requests'] or item['skipped'])
+                or show == 'unchecked' and not item['unseen'] or show == 'imported' and not item['imported']):
             continue
         rows.append(item)
     pages_count = max(1, -(-len(rows) // size))
     page = min(page, pages_count)
-    return {'matching': len(rows), 'page': page, 'pages': pages_count, 'rows': rows[(page - 1) * size:page * size], 'regions': list(commands.BROKER_REGIONS)}
+    return {'matching': len(rows), 'page': page, 'pages': pages_count, 'rows': rows[(page - 1) * size:page * size], 'regions': list(commands.BROKER_REGIONS),
+            'unchecked': sum(1 for b in state['brokers'].values() if b.get('unseen')), 'import_sources': imports.WHERE, 'import_template': imports.TEMPLATE,
+            'import_most': imports.MOST_ROWS}
 
 
 def skip_keys(state, keys, undo=False):
@@ -304,6 +308,36 @@ def broker_skip(state, args, pid):
 def broker_add(state, args, pid):
     key = roster.add_broker(state, text(args, 'name'), text(args, 'email'), text(args, 'website', 500))
     return {'key': key, 'name': state['brokers'][key]['name']}
+
+
+def import_file(pid, args):
+    """A list of brokers from a CSV or .xlsx file. The file is read and each address's domain is looked up before the
+    person's record is opened, so a slow lookup holds up nobody else's work; then the rows are checked against the list
+    and added, unchecked, in one locked step."""
+    name = imports.label_of(args.get('name'))
+    rows, columns = imports.read(name, imports.unpack(args))
+    looked = imports.check_domains(addresses.email_domain(row.get('email')) for row in rows)
+    out = run(pid, 'import_take', {'rows': rows, 'looked': looked, 'label': name}, internal=True)
+    return dict(out, columns=columns, rows=len(rows), mail_checked=sum(1 for v in looked.values() if v != 'unknown'), domains=len(looked))
+
+
+def import_take(state, args, pid):
+    return imports.take(state, args['rows'], args['looked'], args['label'])
+
+
+def broker_review(state, args, pid):
+    keys = [str(key)[:40] for key in (args.get('keys') if isinstance(args.get('keys'), list) else [args.get('key')])[:2000] if key]
+    if not keys:
+        raise errors.Oops('Say which companies you checked.')
+    return imports.approve(state, keys)
+
+
+def broker_remove(state, args, pid):
+    stamp = text(args, 'import', 40)
+    keys = [str(key)[:40] for key in (args.get('keys') if isinstance(args.get('keys'), list) else [args.get('key')])[:2000] if key]
+    if not stamp and not keys:
+        raise errors.Oops('Say which companies to remove.')
+    return imports.remove(state, keys, stamp)
 
 
 def business(state, args, pid):
@@ -367,13 +401,15 @@ def outbox(state, args, pid):
     rows = []
     for item in items:
         link, paste = pages.mail_link(item['to'], item['subject'], item['body'])
+        broker = state['brokers'][state['requests'][item['ref']]['broker']]
         sender = person.for_broker(profile, state['brokers'][state['requests'][item['ref']]['broker']])['email']
         several = follow_ups.count(item['ref']) > 1 and item['label'] != 'request'
         rows.append({'key': item['ref'] + (':' + item['label'] if several else ''), 'ref': item['ref'], 'label': item['label'], 'kind': records.mail_label(item['label']),
                      'broker': item['broker'], 'to': item['to'], 'from': sender, 'subject': item['subject'], 'body': item['body'], 'mailto': link, 'paste': paste,
-                     'gmail': pages.gmail_link(item['to'], item['subject'], item['body']), 'held': item['ref'] in held})
+                     'gmail': pages.gmail_link(item['to'], item['subject'], item['body']), 'held': item['ref'] in held,
+                     'held_why': (broker.get('imported') or {}).get('from', '') and 'imported from ' + broker['imported']['from']})
     host = outbound.smtp_host(profile)
-    return {'items': rows, 'held_note': tracker.HELD if held else '', 'from': profile['email'], 'smtp_host': host,
+    return {'items': rows, 'held_note': held_note(state, held), 'from': profile['email'], 'smtp_host': host,
             'outlook': host == outbound.FREE_MAIL['outlook.com']}
 
 
@@ -408,8 +444,22 @@ def send(state, args, pid):
         raise errors.Oops(outbound.explain(problem)) from None
     except OSError as problem:
         raise errors.Oops(mailboxes.trouble(problem, 'your sending server')) from None
-    held = sorted(set(tracker.held(state).values()))
-    return {'sent': done, 'held': held, 'held_note': tracker.HELD if held else '', 'left': len(records.unsent(state))}
+    waiting = tracker.held(state)
+    held = sorted(set(waiting.values()))
+    return {'sent': done, 'held': held, 'held_note': held_note(state, waiting), 'left': len(records.unsent(state))}
+
+
+IMPORT_HELD = ('Some of these companies came from a file you imported, or an assistant added them, so nobody has checked their addresses yet. '
+               'Their letters are not sent from here until you approve each company on the Brokers page (Show: Unchecked). You can also check one '
+               'on the company\'s own website and send its letter yourself from your mail app.')
+
+
+def held_note(state, held):
+    """Why some letters wait: the tool's own words when an assistant added every company held, others when a file did."""
+    if not held:
+        return ''
+    keys = [state['requests'][ref]['broker'] for ref in held if ref in state['requests']]
+    return IMPORT_HELD if any(state['brokers'].get(key, {}).get('imported') for key in keys) else tracker.HELD
 
 
 # Forms ------------------------------------------------------------------------------------------------------------
@@ -586,10 +636,10 @@ ACTIONS = {
     'request': (request, True), 'their_ref': (their_ref, True), 'chase': (chase, True), 'more': (more, True),
     'letters_for': (letters_for, True), 'shared_rules': (shared_rules, False), 'export': (export, False), 'backup': (backup, False), 'restore': (restore, False),
     'hands_off': (hands_off, False), 'forget': (forget, False), 'mailbox_save': (mailbox_save, False), 'mailbox_remove': (mailbox_remove, False),
-    'mail_cert': (mail_cert, False), 'mail_test': (mail_test, False),
+    'mail_cert': (mail_cert, False), 'mail_test': (mail_test, False), 'broker_review': (broker_review, True), 'broker_remove': (broker_remove, True),
 }
 # Run by the server itself, never asked for by the page.
-INTERNAL = {'scheduled': (scheduled, True), 'mail_sync': (mail_sync, True)}
+INTERNAL = {'scheduled': (scheduled, True), 'mail_sync': (mail_sync, True), 'import_take': (import_take, True)}
 
 
 def run(pid, name, args, internal=False):

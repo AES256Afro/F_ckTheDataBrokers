@@ -205,6 +205,19 @@
     });
   }
 
+  // A file as base64, for files that are not text (a spreadsheet) as well as those that are.
+  function readFileData(input, most) {
+    return new Promise((resolve, reject) => {
+      const file = input.files && input.files[0];
+      if (!file) return reject(new Error('Choose a file first.'));
+      if (file.size > most) return reject(new Error('That file is too big.'));
+      const reader = new FileReader();
+      reader.onload = () => resolve({ name: file.name, data: String(reader.result).replace(/^data:[^,]*,/, '') });
+      reader.onerror = () => reject(new Error('The file could not be read.'));
+      reader.readAsDataURL(file);
+    });
+  }
+
   // A set of ticked items and the bar that acts on them.
   function ticker(noun, actions) {
     const picked = new Map();
@@ -630,8 +643,10 @@
 
     const search = h('input', { type: 'search', value: F.text, placeholder: 'Part of a name' });
     const region = h('select', {}, h('option', { value: '' }, 'Every region'));
-    const show = h('select', {}, [['all', 'Everyone'], ['not_asked', 'Not asked yet'], ['asked', 'Asked'], ['skipped', 'Skipped']].map(([v, l]) => h('option', { value: v, selected: v === F.show }, l)));
+    const show = h('select', {}, [['all', 'Everyone'], ['not_asked', 'Not asked yet'], ['asked', 'Asked'], ['skipped', 'Skipped'], ['unchecked', 'Unchecked'], ['imported', 'Imported']]
+      .map(([v, l]) => h('option', { value: v, selected: v === F.show }, l)));
     const list = h('div', {});
+    const uncheckedNote = h('div', {});
     const tick = ticker('broker', [
       ['Write to ticked', async (keys) => {
         const r = await act('letters_for', { keys });
@@ -647,12 +662,34 @@
         tick.picked.clear();
         tick.show();
       }, 'danger'],
+      ['Approve ticked', async (keys) => {
+        if (!confirm('Approve ' + plural(keys.length, 'company', 'companies') + '? Do this only after looking at each address on the company\'s own website. Their letters can then be sent from here.')) return;
+        const r = await act('broker_review', { keys });
+        toast('Approved ' + plural(r.approved.length, 'company', 'companies') + '.');
+        await load();
+        tick.picked.clear();
+        tick.show();
+      }],
+      ['Remove ticked', async (keys) => {
+        if (!confirm('Remove the ticked companies you added or imported? Their letters that have not gone out are thrown away. Companies from the registries are not removed: skip those instead.')) return;
+        const r = await act('broker_remove', { keys });
+        toast('Removed ' + plural(r.removed.length, 'company', 'companies') + '.' + (r.kept.length ? ' Kept, because a letter already went: ' + r.kept.join(', ') + '.' : ''), r.kept.length ? 'bad' : '');
+        await load();
+        tick.picked.clear();
+        tick.show();
+      }, 'danger'],
     ]);
-    put(box, h('div', { class: 'filters' }, field('Name', search), field('Region', region, 'Recorded coverage.'), field('Show', show)), tick.bar, list);
+    put(box, uncheckedNote, h('div', { class: 'filters' }, field('Name', search), field('Region', region, 'Recorded coverage.'), field('Show', show)), tick.bar, list);
 
     let regionsFilled = false;
+    let last = null;
     async function load() {
       const d = await act('brokers', F);
+      last = d;
+      fill(uncheckedNote, d.unchecked && F.show !== 'unchecked' ? h('div', { class: 'caution' },
+        h('p', {}, plural(d.unchecked, 'company', 'companies') + ' on your list ' + (d.unchecked === 1 ? 'is' : 'are') + ' unchecked: imported from a file or added by an assistant. '
+          + 'Their letters are written but not sent from here until you look at each and approve it.'),
+        h('div', { class: 'row' }, btn('Show them', async () => { F.show = 'unchecked'; show.value = 'unchecked'; F.page = 1; await load(); }, 'small'))) : null);
       if (!regionsFilled) {
         regionsFilled = true;
         put(region, ...d.regions.map((r) => h('option', { value: r, selected: r === F.region }, r)), h('option', { value: 'unspecified', selected: F.region === 'unspecified' }, 'Region unspecified'));
@@ -671,17 +708,34 @@
           await load();
         }, 'small'));
       }
+      if (r.unseen) {
+        actions.push(btn('Approve', async () => {
+          if (!confirm('Approve ' + r.name + '? Check first that ' + (r.email || r.form || 'its address') + ' is on the company\'s own website.')) return;
+          await act('broker_review', { key: r.key });
+          toast(r.name + ' approved. Its letters can be sent from here.');
+          await load();
+        }, 'small primary'));
+      }
       actions.push(r.skipped ? btn('Put back', async () => { await act('broker_skip', { key: r.key, undo: true }); await load(); }, 'small')
         : btn('Skip', async () => {
           if (r.requests.length && !confirm('Skip ' + r.name + '? It is never written to again, and a letter to it that has not gone out is thrown away.')) return;
           await act('broker_skip', { key: r.key });
           await load();
         }, 'small'));
+      if (r.removable) {
+        actions.push(btn('Remove', async () => {
+          if (!confirm('Remove ' + r.name + ' from your list? A letter to it that has not gone out is thrown away.')) return;
+          await act('broker_remove', { key: r.key });
+          await load();
+        }, 'small danger'));
+      }
       const pick = tick.box(r.key, r.name);
       if (tick.picked.has(r.key)) { pick.checked = true; tick.picked.set(r.key, pick); }
       return h('tr', { class: r.skipped ? 'skipped' : null }, h('td', { class: 'pick' }, pick),
         h('td', {}, r.name, r.business ? h('span', { class: 'tag' }, 'work contacts') : null, r.elsewhere ? h('span', { class: 'tag' }, 'other places') : null,
-          r.unseen ? h('span', { class: 'tag' }, 'unchecked address') : null, r.website ? h('div', {}, ext(/^https?:/.test(r.website) ? r.website : 'https://' + r.website, r.website.replace(/^https?:\/\//, ''))) : null),
+          r.unseen ? h('span', { class: 'tag' }, 'unchecked address') : null, r.website ? h('div', {}, ext(/^https?:/.test(r.website) ? r.website : 'https://' + r.website, r.website.replace(/^https?:\/\//, ''))) : null,
+          r.imported ? h('div', { class: 'muted' }, 'Imported from ' + r.imported) : null,
+          r.unseen && r.warnings.length ? h('ul', { class: 'warnings' }, r.warnings.map((w) => h('li', {}, w))) : null),
         h('td', {}, r.email ? h('span', { class: 'mono' }, r.email) : r.form ? ext(r.form, 'Form only') : h('span', { class: 'muted' }, 'none')),
         h('td', {}, r.status, r.requests.map((q) => h('div', {}, requestLink(q.ref), ' ', h('span', { class: 'muted' }, q.sent)))),
         h('td', { class: 'actions' }, actions));
@@ -691,6 +745,8 @@
     region.addEventListener('change', () => { F.region = region.value; reload(); });
     show.addEventListener('change', () => { F.show = show.value; reload(); });
     await load();
+
+    put(box, importPanel(last, async (shown) => { if (shown) { F.show = shown; show.value = shown; F.page = 1; } await load(); }));
 
     const add = { name: h('input', { required: true, maxlength: 200 }), email: h('input', { type: 'email', required: true, maxlength: 200 }), website: h('input', { maxlength: 500, placeholder: 'https://' }) };
     put(box, panel('Add a broker',
@@ -716,6 +772,52 @@
     put(box, panel('Sellers of work contacts', businessBox));
   };
 
+  // Many brokers at once from a file. Where to get one is right beside it: each registry's page, its download, and a template.
+  function importPanel(d, reload) {
+    const file = h('input', { type: 'file', accept: '.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const result = h('div', { class: 'result' });
+    const where = h('ul', { class: 'sources' }, d.import_sources.map((s) => h('li', {}, h('strong', {}, s.name), ': ',
+      s.links.map(([label, url], i) => [i ? ' · ' : null, ext(url, label)]), h('div', { class: 'muted' }, s.how))));
+    async function undo(id) {
+      if (!confirm('Take every company from this import off your list? Letters to them that have not gone out are thrown away.')) return;
+      const r = await act('broker_remove', { import: id });
+      fill(result, h('p', {}, 'Removed ' + plural(r.removed.length, 'company', 'companies') + '.' + (r.kept.length ? ' Kept, because a letter already went: ' + r.kept.join(', ') + '.' : '')));
+      await reload();
+    }
+    function report(r) {
+      const read = Object.entries(r.columns).filter(([k]) => k !== 'status').map(([k, v]) => ({ name: 'name', email: 'email', website: 'website', rights_url: 'privacy page', evidence: 'evidence' }[k] + ' from "' + v + '"'));
+      return h('div', { class: 'note' },
+        h('p', {}, 'Read ' + plural(r.rows, 'row') + '. Added ' + plural(r.added, 'company', 'companies') + ', unchecked' + (r.warned ? ' (' + fmt(r.warned) + ' with warnings to look at)' : '') + '. Left out: ' + fmt(r.left_out_count) + '.'),
+        h('p', { class: 'muted' }, 'Columns used: ' + read.join(', ') + '. ' + (r.domains ? 'Looked up the mail servers of ' + fmt(r.mail_checked) + ' of ' + plural(r.domains, 'domain') + '.' : '')),
+        r.left_out.length ? h('details', {}, h('summary', {}, 'Left out and why'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Row'), h('th', {}, 'Company'), h('th', {}, 'Why'))),
+          h('tbody', {}, r.left_out.map((x) => h('tr', {}, h('td', {}, String(x.row)), h('td', {}, x.name), h('td', {}, x.why)))))) : null,
+        r.added ? h('div', { class: 'row' }, btn('Look over the new companies', () => reload('unchecked'), 'small primary'), btn('Undo this import', () => undo(r.id), 'small danger')) : null);
+    }
+    return panel('Import a list',
+      h('p', {}, 'Add many companies at once from a CSV or Excel (.xlsx) file: a state registry\'s download, or a list you made. Up to ' + fmt(d.import_most) + ' a file. '
+        + 'Each company is checked, then added unchecked: its letters are written but not sent from here until you approve it.'),
+      h('h3', {}, 'Where to get a list'), where,
+      h('h3', {}, 'Your own list'),
+      h('p', {}, 'One company per row, with headings in the first row: name, email (its privacy address), website, rights_url (its privacy request page) and evidence (a page that shows it is a broker). '
+        + 'Only name is required, with an email, website or privacy page. The registry downloads above import as they are.'),
+      h('div', { class: 'row' }, btn('Download the template', () => download('broker-list-template.csv', d.import_template, 'text/csv'), 'small')),
+      h('h3', {}, 'What is checked'),
+      h('ul', {}, ['An address at a free mailbox (Gmail, Outlook, Proton and the like) is left out: anyone can open one.',
+        'An address whose domain does not exist or takes no mail is left out. This looks up each domain\'s mail server once.',
+        'A company already on your list, by name or by address, or listed twice in the file, is left out.',
+        'An inactive or expired registration is left out, when the file says so.',
+        'An address on a different domain from the company\'s website, or with no website to compare, is added with a warning to look at.'].map((x) => h('li', {}, x))),
+      formOf(async () => {
+        const f = await readFileData(file, 4 * 1024 * 1024);
+        fill(result, h('p', { class: 'muted' }, 'Reading ' + f.name + ' and looking up each domain. A long list takes up to a minute.'));
+        const r = await act('broker_import', f);
+        file.value = '';
+        fill(result, report(r));
+        toast('Added ' + plural(r.added, 'company', 'companies') + ', unchecked.');
+        await reload();
+      }, field('File', file, 'CSV or .xlsx.'), h('div', { class: 'row' }, h('button', { type: 'submit', class: 'primary' }, 'Import'))), result);
+  }
+
   function letterCard(item, gone, tick) {
     const isFirst = item.label === 'request';
     let card;
@@ -740,7 +842,9 @@
         h('dl', { class: 'meta' }, h('dt', {}, 'To'), h('dd', { class: 'mono' }, item.to),
           item.from !== S.overview?.profile?.email ? [h('dt', {}, 'From'), h('dd', { class: 'mono' }, item.from)] : null,
           h('dt', {}, 'Subject'), h('dd', {}, item.subject)),
-        item.held ? h('div', { class: 'caution' }, h('p', {}, 'Added by an assistant: nobody has checked this address, so it is never sent from here. Check it on the company\'s website and send it yourself.')) : null,
+        item.held ? h('div', { class: 'caution' }, h('p', {}, item.held_why
+          ? 'This company was ' + item.held_why + ' and nobody has checked its address, so its letter is not sent from here. Check the address on the company\'s website, then approve it on the Brokers page or send this one yourself.'
+          : 'Added by an assistant: nobody has checked this address, so it is never sent from here. Check it on the company\'s website and send it yourself.')) : null,
         item.paste ? h('p', { class: 'muted' }, 'This letter is too long for some mail apps to open in one go. If it opens empty, copy the letter and paste it in.') : null,
         actions, h('details', {}, h('summary', {}, 'Letter'), h('pre', {}, item.body))));
     return card;

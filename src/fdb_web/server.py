@@ -21,6 +21,7 @@ FILES = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 
          '/app.css': ('app.css', 'text/css; charset=utf-8'), '/icon.svg': ('icon.svg', 'image/svg+xml')}
 MAX_BODY = 1024 * 1024
 BIG_BODY = 32 * 1024 * 1024  # a backup being restored, from someone already signed in
+IMPORT_BODY = 6 * 1024 * 1024  # a broker list of up to 4 MB, sent as base64
 COOKIE = 'fdb_session'
 PERSON_ACTION = re.compile(r'/api/p/(p-[0-9a-f]{8})/([a-z_]{1,40})')
 PERSON_CHANGE = re.compile(r'/api/people/(p-[0-9a-f]{8})/(remove|rename)')
@@ -132,7 +133,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(403, {'error': 'Changes are only taken from this site\'s own page.'})
         try:
             found = PERSON_ACTION.fullmatch(path)
-            args = self.body(BIG_BODY if found and found.group(2) == 'restore' and self.signed_in() else MAX_BODY)
+            big = {'restore': BIG_BODY, 'broker_import': IMPORT_BODY}.get(found.group(2)) if found and self.signed_in() else None
+            args = self.body(big or MAX_BODY)
             if path == '/api/login':
                 token = self.server.gate.sign_in(args.get('password'), self.client_address[0])
                 return self.json(200, {'signed_in': True}, cookie=self.cookie(token, auth.SESSION_SECONDS))
@@ -186,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 # Work that waits on a language model or another site runs outside the tool's lock, so nobody else waits on it.
-OUTSIDE = {**agent.ACTIONS, **exposure.ACTIONS, **scam.ACTIONS, **watch.ACTIONS}
+OUTSIDE = {**agent.ACTIONS, **exposure.ACTIONS, **scam.ACTIONS, **watch.ACTIONS, 'broker_import': actions.import_file}
 
 
 def load_files():

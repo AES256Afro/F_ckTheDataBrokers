@@ -17,6 +17,7 @@ cleanly. Each milestone below lists what it adds and the gap in the command-line
 | M9 | Exposure checks: breached email, people-search listings | done |
 | M10 | Website watch, scam check, DNS advice | done |
 | M11 | Gmail and Proton Mail: provider guides, Bridge's certificate, more mailboxes, connection test, daily read | done |
+| M12 | Broker import: CSV and .xlsx, registry links and a template, checks on every row, approval before sending | done |
 
 ## M1 Base interface
 
@@ -104,6 +105,17 @@ be in the reply, then shown with a button to teach it. Nothing is taught without
 - The tool's own code is unchanged: the reader's connect function and the sender's certificate check are given these
   settings from `src/fdb_web/mailboxes.py`.
 
+## M12 Broker import
+
+- Brokers, Import a list: CSV or .xlsx, up to 1,000 rows. The registries' headings are recognized (California,
+  Oregon, Texas), and a list of one's own uses a downloadable template.
+- Links to each registry's page and file, with the steps for the ones that offer no download (Vermont, Oregon).
+- Rows left out with a reason: free mailboxes, dead or mail-less domains (MX lookup), duplicates, inactive
+  registrations. Warnings for an address on another domain than the website.
+- Imported companies are unchecked: letters are written and held until the person approves the company. Undo an
+  import; remove a company added or imported and not yet written to.
+- The tool's own code is unchanged: imports use its `unseen` hold, which it already applies to companies an assistant adds.
+
 ## Network calls the web interface adds
 
 All are opt-in or set by the site owner:
@@ -117,6 +129,7 @@ All are opt-in or set by the site owner:
 | The watched sites | Website watch |
 | rdap.org | Scam check, domain age |
 | The person's own mail servers | Sending, reading, the connection test, fetching a certificate |
+| The system's DNS resolver | Broker import, one MX lookup per domain in the file |
 
 Fetches to addresses on the local network or the server itself are refused for watched sites and for anything a page
 supplies. The LLM, SearXNG and notification endpoints are set by the site owner and may be local.

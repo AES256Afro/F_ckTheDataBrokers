@@ -25,7 +25,7 @@ With Docker:
 docker run -d --name fdb-web -p 8792:8080 -v fdb-data:/data \
   -e FDB_WEB_PASSWORD='a long site password' \
   -e FDB_LLM_URL=http://host.docker.internal:11434 --add-host host.docker.internal:host-gateway \
-  ghcr.io/aes256afro/f_ckthedatabrokers:0.2.2
+  ghcr.io/aes256afro/f_ckthedatabrokers:0.3.0
 ```
 
 On BoxPilot it installs from its catalog card, with the password generated and Ollama connected.
@@ -84,6 +84,39 @@ button that signs in to the servers and stops there, sending nothing and changin
 With a password kept in memory and reading allowed under Overview, Routine, the server reads the mailboxes every
 `FDB_MAIL_HOURS` and before each weekly run, and sends a notification when replies came in.
 
+## Importing brokers
+
+Brokers, Import a list takes a CSV or Excel (.xlsx) file of up to 1,000 companies: a state registry's download, or a
+list of your own. The panel links each registry and says how to get its file:
+
+| Registry | Where | The file |
+|---|---|---|
+| California | [registry page](https://cppa.ca.gov/data_broker_registry/) | [registry.csv](https://cppa.ca.gov/data_broker_registry/registry.csv), the "Download Registration Information" button. Already read live by "Refresh from the registries". |
+| Texas | [registry page](https://texas-sos.appianportalsgov.com/data-broker-registry) | "Export to Excel" above the table; the .xlsx imports as it is. |
+| Vermont | [search](https://bizfilings.vermont.gov/databrokersearch/Search), [online services](https://bizfilings.vermont.gov/login) | The search shows results on screen behind a robot check. The Secretary of State describes a weekly bulk download: sign in, "Bulk Database Download", "Data Broker". Not checked here, because it needs an account. |
+| Oregon | [registry page](https://dfr.oregon.gov/business/licensing/data-broker-registry), [license lookup](https://ordcbs.mylicense.com/Verification/Search.aspx?facility=Y) | No download: the lookup (Profession "DFR-Data Broker", behind a robot check) shows results on screen. |
+
+A list of your own needs headings in its first row: `name`, `email` (the privacy address), `website`, `rights_url` (the
+privacy request page) and `evidence`. Only `name` is required, with an email, website or page. The panel has a template
+to download. The registries' own headings are recognized, and a title row above the headings is skipped.
+
+Each row is checked before it is added:
+
+- Left out: no name; a free mailbox (Gmail, Outlook, Proton, Yahoo and the like); an address known to be dead; a domain
+  that does not exist or publishes a null MX (it takes no mail); a company already on the list by name or address; a
+  second row for the same company or address; a status of expired, inactive, withdrawn or revoked.
+- Added with a warning: an address on another domain than the company's website, no website to compare, a domain that
+  could not be looked up, a domain another company on the list uses, no email address at all.
+
+The mail check asks the resolver in `/etc/resolv.conf` for each domain's MX records, a dozen at a time, within 90
+seconds for the whole file; without a resolver file it looks up the domain's address. The lookups run before the
+person's record is opened, so a long list holds up nobody else.
+
+Everything imported is added unchecked, the tool's own `unseen` mark for companies nobody has looked at. Its letters are
+written like any other, and are never sent from here, by the send button or the routine, until the person approves the
+company (Brokers, Show: Unchecked, Approve). Each import can be undone, and a company that was added or imported and
+not yet written to can be removed.
+
 ## How it keeps things safe
 
 - One site password. Five wrong tries pause sign-in for a minute. Sessions live in memory and last 12 hours.
@@ -100,6 +133,8 @@ With a password kept in memory and reading allowed under Overview, Routine, the 
   it. Then that exact certificate is required and nothing else is accepted; its name is not compared, because Bridge
   makes its certificate for 127.0.0.1 and is reached under a container name. Fetching a certificate to look at signs
   in to nothing.
+- An imported company is unchecked until the person approves it: a wrong or planted address in a list would otherwise
+  receive the person's name, email addresses and city. Free mailboxes and domains that take no mail are left out.
 - Website watch connects only to public addresses. The name is looked up once, every address it gives must be public,
   the connection goes to the checked address, and each redirect is checked the same way.
 

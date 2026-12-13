@@ -224,3 +224,6 @@ textarea.cert { min-height: 6rem; }
 .howto li { margin: .3rem 0; }
 details.mailbox { border-top: 1px dotted var(--rule); padding-top: .2rem; }
 .print { word-break: break-all; }
+ul.warnings { margin: .3rem 0 0; padding-left: 1.1rem; font-size: .8rem; color: var(--red); }
+ul.sources { padding-left: 1.1rem; max-width: 50rem; }
+ul.sources li { margin-bottom: .6rem; }
