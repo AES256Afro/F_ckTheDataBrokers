@@ -1,0 +1,105 @@
+# Web interface roadmap
+
+The web interface (`src/fdb_web`) puts the tool behind a browser page so it can run on a home server for a whole
+household. It calls the tool's own functions and leaves `src/fuck_data_brokers` untouched, so upstream changes merge
+cleanly. Each milestone below lists what it adds and the gap in the command-line tool it covers.
+
+| | Milestone | Status |
+|---|---|---|
+| M1 | Base interface: people, details, brokers, letters, forms, replies, requests, chase, more | done |
+| M2 | Deadlines, progress and activity | done |
+| M3 | Fewer clicks: bulk actions, .eml upload, shareable rules | done |
+| M4 | Paper trail: evidence page, CSV export, backup and restore | done |
+| M5 | Hands-off: remembered app password, notifications, weekly digest | done |
+| M6 | Container image and BoxPilot catalog entry | planned |
+| M7 | Agent on a local LLM, with an approval queue | done |
+| M8 | Reply triage by the LLM, taught only with approval | done |
+| M9 | Exposure checks: breached email, people-search listings | done |
+| M10 | Website watch, scam check, DNS advice | done |
+
+## M1 Base interface
+
+One site password, one folder per person (`<data>/people/p-xxxxxxxx`, used as `FDB_HOME`), every page of the
+command line as a page. The app password for a mailbox is passed straight to the tool for one run and never stored.
+
+## M2 Deadlines, progress and activity
+
+The command line shows counts. The overview now shows how far along the person is (brokers asked, answered, done,
+refused), requests due in the next 14 days, requests past their deadline, and the last entries of every request's
+record in one feed.
+
+## M3 Fewer clicks
+
+- Letters: tick several and mark them sent or leave them out in one go.
+- Brokers: tick several and write to them or skip them in one go.
+- Replies: load a saved `.eml` or `.txt` file instead of pasting.
+- Replies: the rules you taught, as text to share with the project so every copy learns them.
+
+## M4 Paper trail
+
+- A print view of one request: the letter, dates, law, record and replies, for a complaint to a regulator.
+- CSV export of every request, with an option to leave the company names out (a list of companies says a lot about
+  the person who wrote to them).
+- Backup of one person's whole record as JSON, and restore from it.
+
+## M5 Hands-off
+
+- Opt-in: keep the app password in memory until the server restarts, so the weekly routine can read the mailbox and,
+  if chosen, send. Never written to disk.
+- Notifications to ntfy, Gotify or a JSON webhook after each scheduled run. They carry counts only: no company names,
+  no addresses.
+- A weekly digest in the same channel.
+
+## M6 Container image and BoxPilot
+
+`Dockerfile` (python slim, user 10001, data at `/data`), an image workflow on tags `web-v*`, and a BoxPilot catalog
+entry so the app installs from its card.
+
+## M7 Agent
+
+A chat page that works through the same actions as the buttons, on an OpenAI-compatible endpoint (Ollama by default).
+
+- Tools that only read (overview, requests, brokers, waiting letters, forms) run when the model asks.
+- Tools that change the record (write letters, record a reply, skip a broker, write reminders) wait in a queue until
+  the person approves each one.
+- The agent cannot send mail, mark anything sent, read the mailbox or change the person's details: it is never given
+  a password and has no tool for those.
+- The conversation is kept per person. Notes it saves go to the person's evidence list.
+
+## M8 Reply triage
+
+For a reply read as "unclear", the LLM proposes a meaning and a phrase copied from the reply. The phrase is checked to
+be in the reply, then shown with a button to teach it. Nothing is taught without that click.
+
+## M9 Exposure checks
+
+- Breached email: XposedOrNot (free, no key) or Have I Been Pwned (with a key). Opt-in, because the address is sent
+  to that service.
+- People-search listings: searches a SearXNG instance for the person's name and town on people-search sites, matches
+  each hit to a broker on the list and offers the next step (write to it, its form, or where the request stands).
+  New listings since the last scan are marked.
+
+## M10 Website watch, scam check, DNS advice
+
+- Website watch, up to 3 sites per person: reachable, response time, certificate expiry, security headers, content
+  change.
+- Scam check: paste a link or a message. Fixed checks (look-alike domains, punycode, raw IP hosts, shorteners, new
+  domains by RDAP, pressure words, payment and password requests), plus an explanation from the LLM when one is set
+  up. The suspicious link itself is never fetched. The result can be saved as evidence.
+- DNS advice: how to put a filtering resolver (Pi-hole, Quad9) in front of the household.
+
+## Network calls the web interface adds
+
+All are opt-in or set by the site owner:
+
+| Call | When |
+|---|---|
+| LLM endpoint (`FDB_LLM_URL`) | Agent and reply triage |
+| ntfy, Gotify or webhook (`FDB_NOTIFY_URL`) | After scheduled runs |
+| XposedOrNot or HIBP | Breach check, when the person runs it |
+| SearXNG (`FDB_SEARCH_URL`) | Listing scan |
+| The watched sites | Website watch |
+| rdap.org | Scam check, domain age |
+
+Fetches to addresses on the local network or the server itself are refused for watched sites and for anything a page
+supplies. The LLM, SearXNG and notification endpoints are set by the site owner and may be local.

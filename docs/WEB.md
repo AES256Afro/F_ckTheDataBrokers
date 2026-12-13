@@ -1,0 +1,90 @@
+# Web interface
+
+`src/fdb_web` runs the tool behind a browser page on a home server, for one person or a household. It calls the
+tool's own functions and adds no dependencies: Python's standard library only. The command-line tool in
+`src/fuck_data_brokers` is unchanged, so `git merge upstream/main` keeps working. What each milestone added is in
+[ROADMAP.md](ROADMAP.md).
+
+## Run it
+
+From a checkout, with Python 3.8 or later:
+
+```sh
+FDB_WEB_PASSWORD='a long site password' PYTHONPATH=src python -m fdb_web
+```
+
+Then open http://127.0.0.1:8080. Without `FDB_WEB_PASSWORD` a password is made on first start and written to
+`web-password` in the data folder (readable by the server's account only); the log says where.
+
+With Docker:
+
+```sh
+docker run -d --name fdb-web -p 8792:8080 -v fdb-data:/data \
+  -e FDB_WEB_PASSWORD='a long site password' \
+  -e FDB_LLM_URL=http://host.docker.internal:11434 --add-host host.docker.internal:host-gateway \
+  ghcr.io/aes256afro/f_ckthedatabrokers:0.1.0
+```
+
+On BoxPilot it installs from its catalog card, with the password generated and Ollama connected.
+
+## Settings
+
+| Variable | Default | What it does |
+|---|---|---|
+| `FDB_WEB_PASSWORD` | made on first start | The site password, at least 8 characters |
+| `FDB_WEB_DATA` | `~/.fuck_data_brokers_web` | Data folder: one folder per person, settings, the generated password |
+| `FDB_WEB_BIND` | `127.0.0.1` | Address to listen on. The image sets `0.0.0.0` |
+| `FDB_WEB_PORT` | `8080` | Port |
+| `FDB_WEB_SECURE_COOKIE` | off | `1` marks the session cookie Secure. It is also set when a proxy sends `X-Forwarded-Proto: https` |
+| `FDB_AUTO_DAYS` | `7` | Days between scheduled runs. `0` turns the scheduler off |
+| `FDB_WATCH_HOURS` | `6` | Hours between website checks. `0` turns them off |
+| `FDB_LLM_URL` | none | Language model address: Ollama (`http://host:11434`) or any OpenAI-compatible server (`.../v1`) |
+| `FDB_LLM_MODEL` | `qwen3:30b-a3b` | Model name. It must support tool calls |
+| `FDB_LLM_CTX` | `16384` | Context window asked of Ollama, in tokens |
+| `FDB_LLM_KEY` | none | Bearer key, if the model server wants one |
+| `FDB_NOTIFY_KIND` | `ntfy` | `ntfy`, `gotify` or `webhook` |
+| `FDB_NOTIFY_URL` | none | ntfy topic address, Gotify server address, or webhook address |
+| `FDB_NOTIFY_TOKEN` | none | Access token for the notification service |
+| `FDB_SEARCH_URL` | none | SearXNG address for the listing scan. JSON output must be enabled in its `settings.yml` |
+| `FDB_HIBP_KEY` | none | Have I Been Pwned key. Without one, the breach check uses XposedOrNot |
+
+Everything after `FDB_WATCH_HOURS` can also be set on the Settings page. An environment variable wins over the page.
+The tool's own variables (`FDB_SMTP_HOST` and the rest) are set per person on the Your details page instead.
+
+## How it keeps things safe
+
+- One site password. Five wrong tries pause sign-in for a minute. Sessions live in memory and last 12 hours.
+- The session cookie is HttpOnly and SameSite=Strict. A change is accepted only from the site's own page: it needs a
+  header no form or link can send, and a browser's Origin and Sec-Fetch-Site must say same site.
+- The page is built with `textContent` only, under a Content-Security-Policy that allows the site's own script and
+  nothing else, so text from brokers and replies cannot run as code.
+- Each person's record is a separate folder, used as the tool's `FDB_HOME` while their work runs. One person's work
+  runs at a time, because the tool reads its settings from the environment.
+- The mailbox app password is handed to the tool for one run. A person may choose to keep it in memory until the
+  server restarts, so the weekly run can read replies and send; it is never written to disk, a log or the environment.
+- Website watch connects only to public addresses. The name is looked up once, every address it gives must be public,
+  the connection goes to the checked address, and each redirect is checked the same way.
+
+## The agent
+
+A chat on the Agent page, run on the language model set above. It works through the same actions as the buttons:
+
+- Tools that look (where things stand, requests, brokers, waiting letters and forms, the scam check, stored exposure
+  results) run when the model asks.
+- Tools that change the record (write letters, skip brokers, record a reply, write reminders, note a company's number,
+  prepare forms) wait under "Waiting for your approval". Nothing happens until the person clicks Approve.
+- There is no tool to send mail, mark mail sent, read the mailbox, see a password or change the person's details.
+- Text from brokers reaches the model as data. Since every change needs a click, an instruction hidden in a reply can
+  at most put a proposal in the queue.
+
+On a CPU-only server, `qwen3:30b-a3b` answers a question with two tool calls in two to three minutes, the first time
+including the model load. `hermes3:8b` is several times faster and calls tools well enough for lookups.
+
+## Tests
+
+```sh
+PYTHONPATH=src python -m unittest
+```
+
+`tests/test_web.py` starts a real server on a free port with a temporary data folder. Network access is blocked
+inside the tests; the mail server, language model, notification service, breach service and search server are fakes.
