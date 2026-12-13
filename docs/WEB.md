@@ -25,7 +25,7 @@ With Docker:
 docker run -d --name fdb-web -p 8792:8080 -v fdb-data:/data \
   -e FDB_WEB_PASSWORD='a long site password' \
   -e FDB_LLM_URL=http://host.docker.internal:11434 --add-host host.docker.internal:host-gateway \
-  ghcr.io/aes256afro/f_ckthedatabrokers:0.2.1
+  ghcr.io/aes256afro/f_ckthedatabrokers:0.2.2
 ```
 
 On BoxPilot it installs from its catalog card, with the password generated and Ollama connected.

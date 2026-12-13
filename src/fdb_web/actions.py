@@ -399,7 +399,7 @@ def send(state, args, pid):
     outbound.check_sign_in(profile)
     if not outbound.smtp_host(profile):
         raise errors.Oops('The tool does not know the sending server for ' + (addresses.email_domain(profile['email']) or 'your address') + '. '
-                          'Enter it under Your details, Mail server, or open each letter in your mail app instead.')
+                          'Enter it under Your details, Mailboxes, or open each letter in your mail app instead.')
     try:
         with mailboxes.sending(pid):
             done = tracker.send_all(state, number(args.get('limit'), 20, 1, 200),
