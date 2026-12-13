@@ -5,6 +5,9 @@ tool's own functions and adds no dependencies: Python's standard library only. T
 `src/fuck_data_brokers` is unchanged, so `git merge upstream/main` keeps working. What each milestone added is in
 [ROADMAP.md](ROADMAP.md).
 
+To see it before installing: [databrokers.getnerp.com](https://databrokers.getnerp.com/) is this page on made-up data,
+with a stand-in for the server in the browser. It sends, stores and looks up nothing.
+
 ## Run it
 
 From a checkout, with Python 3.8 or later:

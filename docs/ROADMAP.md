@@ -11,7 +11,7 @@ cleanly. Each milestone below lists what it adds and the gap in the command-line
 | M3 | Fewer clicks: bulk actions, .eml upload, shareable rules | done |
 | M4 | Paper trail: evidence page, CSV export, backup and restore | done |
 | M5 | Hands-off: remembered app password, notifications, weekly digest | done |
-| M6 | Container image and BoxPilot catalog entry | planned |
+| M6 | Container image and BoxPilot catalog entry | done |
 | M7 | Agent on a local LLM, with an approval queue | done |
 | M8 | Reply triage by the LLM, taught only with approval | done |
 | M9 | Exposure checks: breached email, people-search listings | done |
@@ -53,7 +53,9 @@ record in one feed.
 ## M6 Container image and BoxPilot
 
 `Dockerfile` (python slim, user 10001, data at `/data`), an image workflow on tags `web-v*`, and a BoxPilot catalog
-entry so the app installs from its card.
+entry so the app installs from its card. The image is `ghcr.io/aes256afro/f_ckthedatabrokers` (0.1.0 for amd64 and
+arm64); the catalog entry `fck-the-data-brokers` ships in BoxPilot 1.258.0, on port 8792, with its password generated
+at install and Ollama on the host as the agent's model server.
 
 ## M7 Agent
 
