@@ -1,0 +1,7 @@
+*
+!LICENSE
+!policy.md
+!src/fuck_data_brokers/
+!src/fdb_web/
+**/__pycache__
+**/*.pyc
