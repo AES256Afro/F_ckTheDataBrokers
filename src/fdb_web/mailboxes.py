@@ -283,10 +283,10 @@ def unchecked():
 def connector(trust, number, implicit, timeout=None):
     """A connect function for the tool's mailbox reader, which otherwise always uses SSL on port 993: this port,
     SSL from the first byte or STARTTLS, and this check on the certificate."""
-    def connect(name, ssl_context=None):
+    def opened(name):
         if implicit:
-            return imaplib.IMAP4_SSL(name, number, ssl_context=trust, timeout=timeout)
-        box = imaplib.IMAP4(name, number, timeout=timeout)
+            return imaplib.IMAP4_SSL(name, number, ssl_context=trust)
+        box = imaplib.IMAP4(name, number)
         try:
             box.starttls(ssl_context=trust)
         except BaseException:
@@ -296,6 +296,17 @@ def connector(trust, number, implicit, timeout=None):
                 pass  # a refused certificate has already taken the socket down; the refusal is what to report
             raise
         return box
+
+    def connect(name, ssl_context=None):
+        if timeout is None:
+            return opened(name)
+        # imaplib takes a timeout only from Python 3.9, and the tool supports 3.8, so this is set the way its reach() does
+        before = socket.getdefaulttimeout()
+        socket.setdefaulttimeout(timeout)
+        try:
+            return opened(name)
+        finally:
+            socket.setdefaulttimeout(before)
     return connect
 
 

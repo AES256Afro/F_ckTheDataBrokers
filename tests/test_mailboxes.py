@@ -199,40 +199,42 @@ class Settings(MailboxCase):
         self.assertEqual((overview['mail']['provider'], overview['mailboxes'], overview['mailboxes_most']), ('other', [], 3))
 
     def test_the_provider_is_guessed_from_the_address(self):
-        self.assertEqual([mailboxes.guess(a) for a in ('a@gmail.com', 'a@proton.me', 'a@pm.me', 'a@example.com', '')], ['gmail', 'proton', 'proton', '', ''])
+        self.assertEqual([mailboxes.guess(a) for a in ('avery@gmail.com', 'avery@example.com', '')], ['gmail', '', ''])
+        self.assertEqual({mailboxes.guess('avery@' + domain) for domain in mailboxes.PROTON}, {'proton'})
         self.assertEqual(mailboxes.tidy('abcd efgh ijkl mnop', 'gmail'), 'abcdefghijklmnop')
         self.assertEqual(mailboxes.tidy('Bridge pass', 'proton'), 'Bridge pass')
 
     def test_other_mailboxes_up_to_three_never_outlook_never_twice(self):
         self.sign_in()
         pid = self.ready_person()
-        box = self.act(pid, 'mailbox_save', {'address': 'avery.old@gmail.com'})['mailbox']
+        box = self.act(pid, 'mailbox_save', {'address': 'someone@gmail.com'})['mailbox']
         self.assertEqual((box['provider'], box['imap_host'], box['imap_port']), ('gmail', 'imap.gmail.com', '993'))
-        self.assertEqual(self.act(pid, 'mailbox_save', {'address': 'avery.icloud@icloud.com'})['mailbox']['imap_host'], 'imap.mail.me.com')
-        for bad, words in (({'address': 'avery.old@gmail.com'}, 'connected already'), ({'address': 'avery@example.com'}, 'connected already'),
-                           ({'address': 'avery@outlook.com'}, 'Microsoft'), ({'address': 'avery@example.net'}, 'reading server'),
-                           ({'address': 'not an address'}, 'email address'), ({'id': 'm-00000000', 'address': 'x@gmail.com'}, 'No such')):
+        self.assertEqual(self.act(pid, 'mailbox_save', {'address': 'avery@gmail.com', 'provider': 'other'})['mailbox']['imap_host'], 'imap.gmail.com')
+        for bad, words in (({'address': 'someone@gmail.com'}, 'connected already'), ({'address': 'avery@example.com'}, 'connected already'),
+                           ({'address': 'avery@hotmail.com'}, 'Microsoft'), ({'address': 'avery@example.net'}, 'reading server'),
+                           ({'address': 'not an address'}, 'email address'),
+                           ({'id': 'm-00000000', 'address': 'avery@example.org', 'imap_host': 'imap.example.org'}, 'No such')):
             self.assertIn(words, self.act(pid, 'mailbox_save', bad, expect=400)['error'])
         self.act(pid, 'mailbox_save', {'address': 'avery@example.net', 'imap_host': 'imap.example.net'})
-        self.assertIn('Up to 3', self.act(pid, 'mailbox_save', {'address': 'fourth@gmail.com'}, expect=400)['error'])
+        self.assertIn('Up to 3', self.act(pid, 'mailbox_save', {'address': 'avery@example.org', 'imap_host': 'imap.example.org'}, expect=400)['error'])
         changed = self.act(pid, 'mailbox_save', dict(box, folders='INBOX, Spam'))['mailbox']
         self.assertEqual((changed['id'], changed['folders']), (box['id'], 'INBOX,Spam'))
         mailboxes.KEPT[(pid, box['id'])] = 'kept'
         self.act(pid, 'mailbox_remove', {'id': box['id']})
-        self.assertEqual([m['address'] for m in self.act(pid, 'overview')['mailboxes']], ['avery.icloud@icloud.com', 'avery@example.net'])
+        self.assertEqual([m['address'] for m in self.act(pid, 'overview')['mailboxes']], ['avery@gmail.com', 'avery@example.net'])
         self.assertEqual(mailboxes.KEPT, {})
 
     def test_a_backup_carries_the_mailboxes_and_a_restore_puts_them_back(self):
         self.sign_in()
         pid = self.ready_person()
         self.act(pid, 'mail_settings', {'provider': 'gmail'})
-        self.act(pid, 'mailbox_save', {'address': 'avery.old@gmail.com'})
+        self.act(pid, 'mailbox_save', {'address': 'someone@gmail.com'})
         copy = self.act(pid, 'backup')
         other = self.new_person()
         self.act(other, 'restore', {'backup': copy})
         restored = self.act(other, 'overview')
         self.assertEqual(restored['mail']['smtp_host'], 'smtp.gmail.com')
-        self.assertEqual([m['address'] for m in restored['mailboxes']], ['avery.old@gmail.com'])
+        self.assertEqual([m['address'] for m in restored['mailboxes']], ['someone@gmail.com'])
 
 
 @unittest.skipUnless(OPENSSL, 'openssl makes the certificates for these tests')
@@ -351,7 +353,7 @@ class DailyRead(MailboxCase):
     def test_kept_mailboxes_are_read_every_day_between_weekly_runs(self):
         self.sign_in()
         pid = self.ready_person()
-        box = self.act(pid, 'mailbox_save', {'address': 'avery.old@gmail.com'})['mailbox']
+        box = self.act(pid, 'mailbox_save', {'address': 'someone@gmail.com'})['mailbox']
         mailboxes.KEPT[(pid, box['id'])] = 'kept'
         self.act(pid, 'hands_off', {'read': True})
         calls, told = [], []
