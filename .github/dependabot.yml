@@ -10,3 +10,11 @@ updates:
     directory: /.github
     schedule:
       interval: weekly
+  - package-ecosystem: docker
+    directories:
+      - "/"
+    schedule:
+      interval: daily
+    groups:
+      patches:
+        update-types: [patch]
